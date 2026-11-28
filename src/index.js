@@ -508,7 +508,7 @@ app.get('/icon', async (req, res) => {
 // host it serves a dependency-free SVG instead, so a generated poster always renders.
 app.get('/poster.png', async (req, res) => {
   const title = `${req.query.title || 'Unknown'}`.slice(0, 120);
-  const subtitle = req.query.tag ? `${req.query.tag}`.slice(0, 40) : '';
+  const subtitle = req.query.tag ? `${req.query.tag}`.slice(0, 96) : '';
   try {
     const buffer = await generatePoster(title, subtitle);
     res.setHeader('Content-Type', 'image/png');
@@ -567,7 +567,7 @@ app.get('/:userConfig?/configure', async(req, res) => {
 app.get("/:userConfig?/manifest.json", async(req, res) => {
   const manifest = {
     id: config.addonId,
-    version: '1.7.40', // addon protocol revision for integrated direct search
+    version: '1.7.41', // addon protocol revision for integrated direct search
     name: config.addonName,
     description: config.addonDescription,
     icon: `${req.hostname == 'localhost' ? 'http' : 'https'}://${req.hostname}/icon`,

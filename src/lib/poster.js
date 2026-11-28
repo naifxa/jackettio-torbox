@@ -43,6 +43,9 @@ function hslToHex(h, s, l){
   return `#${toHex(f(0))}${toHex(f(8))}${toHex(f(4))}`;
 }
 
+// Multiline tags identify a torrent card. Keep the legacy single-line posters unchanged.
+const cardDetails=subtitle=>String(subtitle||'').includes('\n')?String(subtitle).split('\n').slice(0,4).map(x=>x.trim().slice(0,32)).filter(Boolean):[];
+const detailY=[302,337,378,410];
 // Dependency-free SVG poster — same look as the PNG, used when native canvas is unavailable
 // (e.g. serverless without the binary). Renders with the client's default sans font.
 export function generatePosterSvg(title, subtitle){
@@ -71,10 +74,17 @@ export function generatePosterSvg(title, subtitle){
     size -= 2;
   }
 
+  const details=cardDetails(subtitle);
   const lineHeight = size * 1.16;
-  let y = (H - lines.length * lineHeight) / 2 + size * 0.82;
+  let y = ((details.length?270:H) - lines.length * lineHeight) / 2 + size * 0.82;
   const tspans = lines.map((line, i) => `<tspan x="${W / 2}" y="${Math.round(y + i * lineHeight)}">${escapeXml(line)}</tspan>`).join('');
-  const subEl = subtitle ? `<text x="${W / 2}" y="${Math.round(y + lines.length * lineHeight + 8)}" fill="rgba(255,255,255,0.62)" font-size="16" text-anchor="middle" font-family="sans-serif">${escapeXml(subtitle)}</text>` : '';
+  const cardEl=details.length?'<rect x="14" y="270" width="272" height="167" rx="12" fill="#0b1420" fill-opacity="0.85"/>'+details.map((line,i)=>{
+    const seeding=line.startsWith('Seeders:');
+    const fontSize=seeding?27:23;
+    const textLength=line.length*fontSize*0.58>246?' textLength="246" lengthAdjust="spacingAndGlyphs"':'';
+    return `<text x="150" y="${detailY[i]}" fill="${seeding?'#80e5a5':'#f6f5f3'}" font-size="${fontSize}" font-weight="bold" text-anchor="middle" font-family="sans-serif"${textLength}>${escapeXml(line)}</text>`;
+  }).join(''):'';
+  const subEl = subtitle&&!details.length ? `<text x="${W / 2}" y="${Math.round(y + lines.length * lineHeight + 8)}" fill="rgba(255,255,255,0.62)" font-size="16" text-anchor="middle" font-family="sans-serif">${escapeXml(subtitle)}</text>` : '';
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`
     + `<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">`
@@ -82,8 +92,8 @@ export function generatePosterSvg(title, subtitle){
     + `<rect width="${W}" height="${H}" fill="url(#g)"/>`
     + `<rect width="${W}" height="6" fill="${hslToHex(hue, 62, 58)}"/>`
     + `<text fill="#f6f5f3" font-size="${size}" font-weight="bold" text-anchor="middle" font-family="sans-serif">${tspans}</text>`
-    + subEl
-    + `<text x="${W / 2}" y="${H - 20}" fill="rgba(255,255,255,0.5)" font-size="13" text-anchor="middle" font-family="sans-serif">TorBox</text>`
+    + subEl + cardEl
+    + (details.length?'':`<text x="${W / 2}" y="${H - 20}" fill="rgba(255,255,255,0.5)" font-size="13" text-anchor="middle" font-family="sans-serif">TorBox</text>`)
     + `</svg>`;
 }
 
@@ -146,16 +156,26 @@ export async function generatePoster(title, subtitle){
   }
   ctx.font = `${size}px ${FONT_FAMILY}`;
 
+  const details=cardDetails(subtitle);
   const lineHeight = size * 1.16;
   const blockH = lines.length * lineHeight;
-  let y = (H - blockH) / 2 + size * 0.82;
+  let y = ((details.length?270:H) - blockH) / 2 + size * 0.82;
   ctx.fillStyle = '#f6f5f3';
   for(const line of lines){
-    ctx.fillText(line, W / 2, y);
+    ctx.fillText(line, W / 2, y, W - pad * 2);
     y += lineHeight;
   }
 
-  if(subtitle){
+  if(details.length){
+    ctx.fillStyle='rgba(11,20,32,0.85)';
+    ctx.fillRect(14,270,272,167);
+    details.forEach((line,i)=>{
+      const seeding=line.startsWith('Seeders:');
+      ctx.font=`${seeding?27:23}px ${FONT_FAMILY}`;
+      ctx.fillStyle=seeding?'#80e5a5':'#f6f5f3';
+      ctx.fillText(line,W/2,detailY[i],246);
+    });
+  }else if(subtitle){
     ctx.font = `16px ${FONT_FAMILY}`;
     ctx.fillStyle = 'rgba(255,255,255,0.62)';
     ctx.fillText(`${subtitle}`, W / 2, y + 10);
@@ -164,7 +184,7 @@ export async function generatePoster(title, subtitle){
   // Brand footer.
   ctx.font = `13px ${FONT_FAMILY}`;
   ctx.fillStyle = 'rgba(255,255,255,0.5)';
-  ctx.fillText('TorBox', W / 2, H - 20);
+  if(!details.length)ctx.fillText('TorBox', W / 2, H - 20);
 
   return canvas.toBuffer('image/png');
 }

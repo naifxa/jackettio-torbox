@@ -81,8 +81,8 @@ export function decodeResult(id){
 }
 export function resultEnabled(r,c){return r&&enabledProviders(c).includes(r.source.toLowerCase())}
 export function torrentMeta(r,id=encodeResult(r),origin=''){
-  const size=r.size?((r.size/1024**3).toFixed(2)+' GB'):'Unknown size';
+  const size=r.size?(r.size>=1024**3?(r.size/1024**3).toFixed(2)+' GB':(r.size/1024**2).toFixed(1)+' MB'):'Unknown size';
   const quality=r.title.match(/\b(2160p|1080p|720p|480p|4k|8k)\b/i)?.[0]||'';
-  const poster=origin?`${origin}/poster.png?${new URLSearchParams({title:r.title.replace(/[._]+/g,' ').slice(0,120),tag:[r.source,quality].filter(Boolean).join(' • ')})}`:null;
+  const poster=origin?`${origin}/poster.png?${new URLSearchParams({title:r.title.replace(/[._]+/g,' ').slice(0,120),tag:[quality||'Quality unknown',size,'Seeders: '+r.seeders,r.source].join('\n')})}`:null;
   return {id,type:'movie',name:r.title,posterShape:'poster',...(poster?{poster,background:poster}:{}),description:[r.source,quality,size,r.seeders+' seeders'].filter(Boolean).join(' • ')};
 }
