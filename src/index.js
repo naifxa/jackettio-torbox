@@ -19,6 +19,7 @@ import {bytesToSize, numberPad, promiseTimeout, wait, formatDateTime, parseQuali
 import {generatePoster, generatePosterSvg} from './lib/poster.js';
 import {applyMediaflowProxyIfNeeded, updateUserConfigWithMediaFlowIp} from './lib/mediaflowProxy.js';
 import pLimit from 'p-limit';
+import rdSearch from './lib/rdSearch.js';
 
 const converter = new showdown.Converter();
 const welcomeMessageHtml = config.welcomeMessage ? `${converter.makeHtml(config.welcomeMessage)}<div class="my-4 border-top border-secondary-subtle"></div>` : '';
@@ -483,6 +484,8 @@ app.use((req, res, next) => {
 });
 
 app.use(compression());
+// Isolated search preview; keep private addon paths out of the original request logger.
+app.use('/rd-search', rdSearch);
 app.use(express.static(path.join(import.meta.dirname, 'static'), {maxAge: 86400e3}));
 
 app.get('/', (req, res) => {

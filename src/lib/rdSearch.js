@@ -1,0 +1,44 @@
+import express from 'express';
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import parseTorrent from 'parse-torrent';
+import RealDebrid from './debrid/realdebrid.js';
+import { searchTorrents } from './jackett.js';
+
+const router=express.Router(), inner=express.Router();
+const demo={id:'openvideo:bbb',type:'movie',name:'Big Buck Bunny',poster:'https://archive.org/services/img/BigBuckBunny1280x720Stereo',description:'Blender Foundation • CC BY 3.0'};
+const demoUrl='https://download.blender.org/demo/movies/BBB/bbb_sunflower_1080p_30fps_normal.mp4';
+const valid=id=>/^[A-Za-z0-9_.-]{1,180}$/.test(id);
+const video=name=>/\.(mp4|m4v|mkv|webm|mov|avi)$/i.test(name||'');
+const licensed=v=>[].concat(v||[]).some(x=>{try{const u=new URL(x);return ['creativecommons.org','www.creativecommons.org'].includes(u.hostname)&&/^\/(?:licenses\/(?:by|by-sa|by-nc|by-nc-sa|by-nd|by-nc-nd)|publicdomain\/(?:zero|mark))\/[0-9.]+\/?$/.test(u.pathname)}catch{return false}});
+const get=async url=>{const r=await fetch(url,{signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error('Source unavailable');return r.json()};
+const archiveFile=(id,name)=>'https://archive.org/download/'+encodeURIComponent(id)+'/'+encodeURIComponent(name);
+const item=(id,name)=>({id:'openvideo:'+id,type:'movie',name:String(name||id).slice(0,300),poster:'https://archive.org/services/img/'+encodeURIComponent(id)});
+async function metadata(id){if(!valid(id))return null;const x=await get('https://archive.org/metadata/'+encodeURIComponent(id));return !x.is_dark&&x.metadata?.mediatype==='movies'&&licensed(x.metadata.licenseurl)&&!x.metadata['access-restricted-item']?x:null}
+const enabled=()=>Boolean(process.env.JACKETT_URL&&process.env.JACKETT_API_KEY&&/^[\w-]+$/.test(process.env.RD_SEARCH_INDEXER||'')&&process.env.RD_SEARCH_INDEXER!=='all');
+const privateEnabled=()=>Boolean(process.env.RD_API_KEY&&/^[A-Za-z0-9_-]{32,128}$/.test(process.env.ADDON_ACCESS_TOKEN||''));
+const equal=(a,b)=>{const x=Buffer.from(a||''),y=Buffer.from(b||'');return x.length===y.length&&timingSafeEqual(x,y)};
+const sign=s=>createHmac('sha256',process.env.ADDON_ACCESS_TOKEN).update(s).digest('base64url');
+const jackettId=(hash,name)=>{const s=hash+':'+Buffer.from(String(name||hash).slice(0,160)).toString('base64url');return 'rdjackett:'+s+':'+sign(s)};
+const jackettItem=id=>{const m=/^rdjackett:([a-f0-9]{40}):([A-Za-z0-9_-]{1,900}):([A-Za-z0-9_-]{43})$/.exec(id);return m&&privateEnabled()&&equal(m[3],sign(m[1]+':'+m[2]))?{id,type:'movie',name:Buffer.from(m[2],'base64url').toString('utf8').slice(0,160),hash:m[1]}:null};
+router.use((req,res,next)=>{res.set({'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*','Access-Control-Allow-Methods':'GET,OPTIONS','Cache-Control':'no-store','Referrer-Policy':'no-referrer'});if(req.method==='OPTIONS')return res.status(204).end();if(req.method!=='GET')return res.status(405).end();next()});
+router.use('/private/:token',(req,res,next)=>{if(!privateEnabled()||!equal(req.params.token,process.env.ADDON_ACCESS_TOKEN))return res.status(403).end();req.rdPrivate=true;next()},inner);
+router.use('/',inner);
+const safe=fn=>(req,res)=>Promise.resolve(fn(req,res)).catch(()=>res.status(503).json({error:'Source or playback unavailable; retry later'}));
+inner.get(['/','/configure'],(req,res)=>res.type('html').send('<meta name="viewport" content="width=device-width"><h1>Jackettio RD Search Preview</h1><p>Install and search Big Buck Bunny.</p><a id="i">Install in Stremio</a><p id="u"></p><script>const u=location.origin+location.pathname.replace(/\\/$/,"").replace(/\\/configure$/,"")+"/manifest.json";document.getElementById("i").href=u.replace(/^https:/,"stremio:");document.getElementById("u").textContent=u;</script>'));
+inner.get('/manifest.json',(req,res)=>{const catalogs=[{type:'movie',id:'demo',name:'Open Video Demo'},{type:'movie',id:'open-search',name:'Open Video Search',extra:[{name:'search',isRequired:true}]}];if(req.rdPrivate&&enabled())catalogs.push({type:'movie',id:'jackett-search',name:'Jackett RD Search',extra:[{name:'search',isRequired:true}]});res.json({id:'org.jackettio.rdsearch.preview',version:'0.1.0',name:'Jackettio RD Search Preview',description:'Keyword search preview',types:['movie'],resources:['catalog',{name:'meta',types:['movie'],idPrefixes:['openvideo:','rdjackett:']},{name:'stream',types:['movie'],idPrefixes:['openvideo:','rdjackett:']}],catalogs})});
+inner.get('/catalog/movie/:id.json',(req,res)=>res.json({metas:req.params.id==='demo'?[demo]:[]}));
+inner.get('/catalog/movie/:id/:extra.json',safe(async(req,res)=>{
+const q=(new URLSearchParams(req.params.extra).get('search')||'').trim().slice(0,100);if(!q)return res.json({metas:[]});
+if(req.params.id==='open-search'){
+const clean=q.replace(/[^\p{L}\p{N}\s-]/gu,' ').trim();if(!clean)return res.json({metas:[]});let metas=[];
+try{const u=new URL('https://archive.org/advancedsearch.php');u.searchParams.set('q','mediatype:movies AND licenseurl:(http*creativecommons.org*) AND ('+clean.split(/\s+/).map(w=>'"'+w+'"').join(' AND ')+')');for(const f of ['identifier','title','licenseurl'])u.searchParams.append('fl[]',f);u.searchParams.set('rows','40');u.searchParams.set('output','json');const x=await get(u);metas=(x.response?.docs||[]).filter(d=>valid(d.identifier)&&licensed(d.licenseurl)).map(d=>item(d.identifier,d.title))}catch{}
+if(demo.name.toLowerCase().includes(q.toLowerCase()))metas.unshift(demo);return res.json({metas})}
+if(req.params.id==='jackett-search'&&req.rdPrivate&&enabled()){
+const rows=await searchTorrents({indexer:process.env.RD_SEARCH_INDEXER,query:q});const metas=[],seen=new Set();
+for(const r of rows.sort((a,b)=>b.seeders-a.seeders)){const hash=String(r.infoHash||String(r.magneturl||'').match(/btih:([a-f0-9]{40})/i)?.[1]||'').toLowerCase();if(r.type!=='public'||!r.magneturl||!/^[a-f0-9]{40}$/.test(hash)||seen.has(hash))continue;seen.add(hash);metas.push({id:jackettId(hash,r.name),type:'movie',name:r.name||hash,description:r.seeders+' seeders'});if(metas.length>=50)break}return res.json({metas})}
+return res.json({metas:[]})}));
+inner.get('/meta/movie/:id.json',safe(async(req,res)=>{const id=req.params.id;if(id===demo.id)return res.json({meta:demo});if(id.startsWith('rdjackett:')){const x=jackettItem(id);return res.json({meta:req.rdPrivate&&enabled()&&x?{id,type:'movie',name:x.name}:{}})}const key=id.slice('openvideo:'.length),x=id.startsWith('openvideo:')?await metadata(key):null;return res.json({meta:x?item(key,x.metadata.title):{}})}));
+inner.get('/stream/movie/:id.json',safe(async(req,res)=>{const id=req.params.id;const base=(process.env.VERCEL?'https':req.protocol)+'://'+req.get('host')+req.baseUrl;const rd={name:'Real-Debrid',title:'Resolve torrent',url:base+'/play/'+encodeURIComponent(id)};if(id===demo.id)return res.json({streams:[{name:'Blender HTTP',title:'1080p • CC BY',url:demoUrl}]});if(id.startsWith('rdjackett:'))return res.json({streams:req.rdPrivate&&enabled()&&jackettItem(id)?[rd]:[]});const key=id.slice('openvideo:'.length),x=id.startsWith('openvideo:')?await metadata(key):null;if(!x)return res.json({streams:[]});const streams=(x.files||[]).filter(f=>!f.private&&video(f.name)).slice(0,8).map(f=>({name:'Internet Archive HTTP',title:f.name,url:archiveFile(key,f.name)}));if(req.rdPrivate&&(x.files||[]).some(f=>!f.private&&/_archive\.torrent$/i.test(f.name)))streams.unshift(rd);return res.json({streams})}));
+inner.get('/play/:id',safe(async(req,res)=>{if(!req.rdPrivate)return res.status(403).end();const id=req.params.id,rd=new RealDebrid({debridApiKey:process.env.RD_API_KEY,ip:req.clientIp});let files;if(id.startsWith('rdjackett:')&&enabled()){const x=jackettItem(id);if(!x)return res.status(400).end();files=await rd.getFilesFromHash(x.hash)}else if(id.startsWith('openvideo:')){const key=id.slice('openvideo:'.length),x=await metadata(key),t=x?.files?.find(f=>!f.private&&/_archive\.torrent$/i.test(f.name)&&Number(f.size)>0&&Number(f.size)<5000000);if(!t)return res.status(404).end();const r=await fetch(archiveFile(key,t.name),{signal:AbortSignal.timeout(10000)});if(!r.ok)return res.status(502).end();const b=new Uint8Array(await r.arrayBuffer());if(b.length>5000000)return res.status(413).end();const info=await parseTorrent(b);files=await rd.getFilesFromBuffer(b,info.infoHash)}else return res.status(404).end();const f=(files||[]).filter(x=>video(x.name)).sort((a,b)=>b.size-a.size)[0];if(!f)return res.status(503).json({error:'Metadata pending; retry'});const url=await rd.getDownload(f);if(!/^https:\/\//i.test(url))return res.status(502).end();return res.redirect(302,url)}));
+router.use((req,res)=>res.status(404).json({error:'Not found'}));
+export default router;
