@@ -9,7 +9,6 @@ export const validNyaaCategory=v=>(/^[14]_[0-4]$/.test(v||'')||/^2_[0-2]$/.test(
 export const videoCategoryId=n=>Number.isSafeInteger(n)&&[1,2,3,6].includes(Math.floor(n/1000000));
 export function knabenVideo(ids,label=''){
   const l=catKey(label);
-  if(ids.some(n=>Math.floor(n/1000000)===5)||/^(xxx|adult)/.test(l))return false;
   if(/^anime/.test(l)&&/literature|manga|books/.test(l))return false;
   return ids.some(videoCategoryId);
 }
