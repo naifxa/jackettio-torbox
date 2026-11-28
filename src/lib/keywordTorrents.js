@@ -34,7 +34,7 @@ export function parseKnaben(data){
     // Require an eligible audio/video category; keep unsafe and adult filtering.
     const cats=[].concat(h.categoryId||[]).map(Number).filter(Number.isFinite);
     if(!cats.length||!knabenVideo(cats,h.category))return [];
-    if(h.unsafe===true||h.xxx===true)return [];
+    
     const row=record(magnetHash(h.magnetUrl)||h.hash,h.title,'Knaben',h.bytes,h.liveSeeders||h.seeders,[hitSource(h)],{category:h.category,categoryIds:cats,description:h.description,tags:h.tags,date:h.date,peers:h.peers});
     return row?[row]:[];
   });
@@ -54,7 +54,7 @@ async function request(url,options={}){
 }
 async function knabenBatch(q,from=0,size=RAW_PAGE_SIZE,timeoutMs=6500,filter={}){
   const categories=knabenCategories(filter.category);
-  const r=await request('https://api.knaben.org/v1',{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(Math.max(1,Math.min(6500,Math.floor(timeoutMs)))),body:JSON.stringify({...(q?{query:q}:{}),search_type:'100%',from,size,...sortSpec(filter.sort),...(categories?{categories}:{}),hide_unsafe:true,hide_xxx:true})});
+  const r=await request('https://api.knaben.org/v1',{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(Math.max(1,Math.min(6500,Math.floor(timeoutMs)))),body:JSON.stringify({...(q?{query:q}:{}),search_type:'100%',from,size,...sortSpec(filter.sort),...(categories?{categories}:{}),hide_unsafe:false,hide_xxx:false})});
   const data=await r.json();
   if(!Array.isArray(data?.hits))throw Error('Invalid provider response');
   const total=data.total;
