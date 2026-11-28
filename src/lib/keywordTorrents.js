@@ -33,7 +33,6 @@ export function parseKnaben(data){
   return (Array.isArray(data?.hits)?data.hits:[]).flatMap(h=>{
     // Require an eligible audio/video category; keep unsafe and adult filtering.
     const cats=[].concat(h.categoryId||[]).map(Number).filter(Number.isFinite);
-    if(!cats.length||!knabenVideo(cats,h.category))return [];
     
     const row=record(magnetHash(h.magnetUrl)||h.hash,h.title,'Knaben',h.bytes,h.liveSeeders||h.seeders,[hitSource(h)],{category:h.category,categoryIds:cats,description:h.description,tags:h.tags,date:h.date,peers:h.peers});
     return row?[row]:[];
