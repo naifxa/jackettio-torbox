@@ -105,7 +105,7 @@ async function keywordPage(req,c,query,filter,skip,group,report){
   const stateJob=rdStates(c,req);
   const filterStates=filter.rd?await stateJob:new Map();
   const providerFilter=group&&!filter.category?{...filter,category:group}:filter;
-  const rows=await searchTorrentsPage(query,c,{skip,filter:providerFilter,report,match:r=>(!group||categoryMatches(r,group))&&(c.directHideBlocked===false||!isBlocked(c,r))&&filterTorrentRows([r],filterStates,filter).length>0});
+  const rows=await searchTorrentsPage(query,c,{skip,filter:providerFilter,report,match:r=>(!group||categoryMatches(r,group))&&filterTorrentRows([r],filterStates,filter).length>0});
   const states=await stateJob;
   const ordered=filter.sort==='seeders'?rankAccountRows(rows,states):rows;
   return {rows:ordered,metas:ordered.map(r=>{const m=torrentMeta(r,undefined,posterOrigin(req));return {...m,description:(isBlocked(c,r)?'Previously blocked by Real-Debrid':statusLabel(states.get(r.hash)))+' • '+m.description}})};

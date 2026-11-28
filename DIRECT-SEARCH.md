@@ -33,3 +33,6 @@ All Videos has no default keyword, newest-first when browsing. Correct Knaben pa
 
 ## v1.7.50 — All Media and Audio / Music
 All Media combines enabled eligible audio and video results; All Videos stays video-only. Audio / Music includes Knaben MP3, Lossless, Audiobook, Radio, Other and anime music labels, plus Nyaa Audio/Lossless/Lossy. Detailed genres are discovered from hits; parent-label filters include descendants. Audio-only results support metadata browsing, not playback; the Real-Debrid video resolver is unchanged. Configure shows that +18 protection remains enabled; existing adult filtering stays in place. Other non-media exclusions remain. Sources: https://knaben.org/rss/ and https://github.com/Jackett/Jackett/blob/master/src/Jackett.Common/Definitions/nyaasi.yml .
+
+## v1.7.51 — Remove Hide Blocked Torrents search setting
+Remove `directHideBlocked` from Configure and the keyword search result predicate. Previously blocked records may appear in search, with the existing warning. Old saved `directHideBlocked` values are ignored. Existing Real-Debrid refusal cache, diagnostics, error clip and playback handling are unchanged; no retry or bypass is added. Other filters and settings are unchanged.
