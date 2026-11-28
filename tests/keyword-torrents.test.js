@@ -1,0 +1,9 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {hashHex,parseKnaben,parseNyaa,searchTorrentsByText,encodeResult,decodeResult,bytesFrom} from '../src/lib/keywordTorrents.js';
+const h='a'.repeat(40),h2='b'.repeat(40);
+test('canonical hash and size',()=>{assert.equal(hashHex('A'.repeat(32)),'0'.repeat(40));assert.equal(hashHex('bad'),null);assert.equal(bytesFrom('1.5 GiB'),1610612736)});
+test('Knaben selects video and normalizes hashes',()=>{const rows=parseKnaben({hits:[{hash:h.toUpperCase(),title:'Open Movie',categoryId:[2000000],bytes:1024,seeders:9},{hash:h2,title:'Software',categoryId:[3000000]}]});assert.equal(rows.length,1);assert.equal(rows[0].hash,h)});
+test('RSS size and fields',()=>{const rows=parseNyaa({rss:{channel:[{item:[{title:['Open Animation'],'nyaa:infoHash':[h],'nyaa:size':['2 GiB'],'nyaa:seeders':['7']}]}]}});assert.equal(rows[0].size,2147483648);assert.equal(rows[0].seeders,7)});
+test('raw keyword, parallel results, deduplication and highest seed count',async()=>{const row={hash:h,title:'Open Movie',source:'Knaben',size:1,seeders:2};let observed;const rows=await searchTorrentsByText('Open Movie', {directNyaa:true},{knaben:async q=>{observed=q;return [row]},nyaa:async()=>[{...row,source:'Nyaa',seeders:9}]});assert.equal(observed,'Open Movie');assert.equal(rows.length,1);assert.equal(rows[0].seeders,9);assert.deepEqual(decodeResult(encodeResult(row)),row)});
+test('provider failure isolated and opt-out respected',async()=>{const row={hash:h,title:'Open Movie',source:'Nyaa',size:1,seeders:2};assert.deepEqual(await searchTorrentsByText('Open Movie',{directNyaa:true},{knaben:async()=>{throw Error('offline')},nyaa:async()=>[row]}),[row]);assert.deepEqual(await searchTorrentsByText('Open Movie',{directKnaben:false},{knaben:async()=>{throw Error('must not call')}}),[])});

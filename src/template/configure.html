@@ -58,7 +58,9 @@
         <div class="ps-2 border-start border-secondary-subtle">
           <label class="d-block"><input class="form-check-input me-1" type="checkbox" v-model="form.directArchive"> Internet Archive (open-license videos and available torrents)</label>
           <label class="d-block"><input class="form-check-input me-1" type="checkbox" v-model="form.directCommons"> Wikimedia Commons (open-license direct video)</label>
-          <small class="text-muted">Search by any keywords in Stremio. Results depend on the selected sources. Real-Debrid is used for supported Archive torrents only when you choose that stream.</small>
+          <label class="d-block"><input class="form-check-input me-1" type="checkbox" v-model="form.directKnaben"> Knaben (torrent meta-indexer)</label>
+          <label class="d-block"><input class="form-check-input me-1" type="checkbox" v-model="form.directNyaa"> Nyaa (anime RSS)</label>
+          <small class="text-muted">Search by keywords in Stremio without IMDb. Torrent Keyword Search uses selected indexers. Real-Debrid resolves torrents only on playback; uncached torrents may require retry. Use only content you have permission to access.</small>
         </div>
         <h5 class="mt-4">Filters & Sorts</h5>
         <div class="ps-2 border-start border-secondary-subtle">
@@ -230,6 +232,8 @@
           }
 
           const form = ref({
+            directKnaben: defaultUserConfig.directKnaben !== false,
+            directNyaa: defaultUserConfig.directNyaa === true,
             directArchive: defaultUserConfig.directArchive !== false,
             directCommons: defaultUserConfig.directCommons !== false,
             maxTorrents: defaultUserConfig.maxTorrents,
@@ -272,7 +276,7 @@
                 throw new Error(`Quality is required`);
               }
 
-              if(!userConfig.indexers.length && indexers.length && !userConfig.directArchive && !userConfig.directCommons){
+              if(!userConfig.indexers.length && indexers.length && !userConfig.directArchive && !userConfig.directCommons && !userConfig.directKnaben && !userConfig.directNyaa){
                 throw new Error(`Indexer is required`);
               }
 

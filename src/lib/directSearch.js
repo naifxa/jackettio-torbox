@@ -3,6 +3,7 @@ import express from 'express';
 import parseTorrent from 'parse-torrent';
 import RealDebrid from './debrid/realdebrid.js';
 import {ERROR} from './debrid/const.js';
+import {PREFIX,enabledProviders,searchTorrentsByText,decodeResult,resultEnabled,torrentMeta} from './keywordTorrents.js';
 
 const router=express.Router({mergeParams:true});
 const ARCHIVE='directia:', COMMONS='directcommons:';
@@ -68,17 +69,25 @@ export async function searchDirect(q,c,providers={archive:archiveSearch,commons:
   return [...new Map(rows.map(m=>[m.id,m])).values()].slice(0,60);
 }
 export function addDirectCatalogs(manifest,c){
-  if(!archiveEnabled(c)&&!commonsEnabled(c))return manifest;
+  if(!archiveEnabled(c)&&!commonsEnabled(c)&&!enabledProviders(c).length)return manifest;
   manifest.resources=[...new Set([...manifest.resources,'catalog','meta'])];
-  manifest.idPrefixes=[...new Set([...manifest.idPrefixes,ARCHIVE,COMMONS])];
-  manifest.catalogs.push({type:'movie',id:'direct-search',name:'Direct Video Search',extra:[{name:'search',isRequired:true}],extraSupported:['search'],extraRequired:['search']});
+  manifest.idPrefixes=[...new Set([...manifest.idPrefixes,ARCHIVE,COMMONS,PREFIX])];
+  if(archiveEnabled(c)||commonsEnabled(c))manifest.catalogs.push({type:'movie',id:'direct-search',name:'Direct Video Search',extra:[{name:'search',isRequired:true}],extraSupported:['search'],extraRequired:['search']});
+  if(enabledProviders(c).length)manifest.catalogs.push({type:'movie',id:'torrent-keyword-search',name:'Torrent Keyword Search',extra:[{name:'search',isRequired:true}],extraSupported:['search'],extraRequired:['search']});
   if(archiveEnabled(c))manifest.catalogs.push({type:'movie',id:'direct-demo',name:'Open Video Demo'});
   return manifest;
 }
 router.get('/catalog/movie/direct-demo.json',(req,res)=>json(res,{metas:archiveEnabled(cfg(req))?[demo]:[]}));
 router.get('/catalog/movie/direct-search.json',(req,res)=>json(res,{metas:[]}));
 router.get('/catalog/movie/direct-search/:extra.json',safe(async(req,res)=>json(res,{metas:await searchDirect(new URLSearchParams(req.params.extra).get('search'),cfg(req))}),{metas:[]}));
+router.get('/catalog/movie/torrent-keyword-search.json',(req,res)=>json(res,{metas:[]}));
+router.get('/catalog/movie/torrent-keyword-search/:extra.json',safe(async(req,res)=>{
+  const rows=await searchTorrentsByText(new URLSearchParams(req.params.extra).get('search'),cfg(req));
+  return json(res,{metas:rows.map(r=>torrentMeta(r))});
+},{metas:[]}));
 router.get('/meta/movie/:id.json',safe(async(req,res,next)=>{
+  if(req.params.id.startsWith(PREFIX)){const r=decodeResult(req.params.id);return json(res,{meta:resultEnabled(r,cfg(req))?torrentMeta(r,req.params.id):{}})}
+
   const id=req.params.id,c=cfg(req);if(!directId(id))return next();if(!providerOn(id,c))return json(res,{meta:{}});
   if(id===demo.id)return json(res,{meta:demo});
   if(id.startsWith(ARCHIVE)){const key=id.slice(ARCHIVE.length),x=await archiveMeta(key);return json(res,{meta:x?archiveItem(key,x.metadata.title):{}})}
@@ -87,6 +96,13 @@ router.get('/meta/movie/:id.json',safe(async(req,res,next)=>{
 function rdAvailable(c){return c.debridId==='realdebrid'&&typeof c.debridApiKey==='string'&&c.debridApiKey.length>0}
 const torrentFile=x=>x?.files?.find(f=>!f.private&&/_archive\.torrent$/i.test(f.name)&&Number(f.size)>0&&Number(f.size)<5000000);
 router.get('/stream/movie/:id.json',safe(async(req,res,next)=>{
+  if(req.params.id.startsWith(PREFIX)){
+    const c=cfg(req),r=decodeResult(req.params.id);
+    if(!resultEnabled(r,c)||!rdAvailable(c))return json(res,{streams:[]});
+    const origin=(process.env.VERCEL?'https':req.protocol)+'://'+req.get('host');
+    return json(res,{streams:[{name:'Real-Debrid • '+r.source,title:torrentMeta(r).description,url:origin+req.baseUrl+'/keyword-play/'+encodeURIComponent(req.params.id)}]});
+  }
+
   const id=req.params.id,c=cfg(req);if(!directId(id))return next();if(!providerOn(id,c))return json(res,{streams:[]});
   if(id===demo.id)return json(res,{streams:[{name:'Blender HTTP',title:'1080p • CC BY',url:demoUrl}]});
   if(id.startsWith(COMMONS)){const x=await commonsMeta(id.slice(COMMONS.length));return json(res,{streams:x?[{name:'Wikimedia HTTP',title:x.meta.name,url:x.url}]:[]})}
@@ -95,6 +111,19 @@ router.get('/stream/movie/:id.json',safe(async(req,res,next)=>{
   if(rdAvailable(c)&&torrentFile(x)){const origin=(process.env.VERCEL?'https':req.protocol)+'://'+req.get('host');streams.unshift({name:'Real-Debrid',title:'Archive torrent • readiness unknown',url:origin+req.baseUrl+'/direct-play/'+encodeURIComponent(key)})}
   return json(res,{streams});
 },{streams:[]}));
+router.get('/keyword-play/:id',async(req,res)=>{
+  res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
+  if(req.method!=='GET')return res.status(405).end();
+  try{
+    const c=cfg(req),r=decodeResult(req.params.id);if(!rdAvailable(c)||!resultEnabled(r,c))return res.status(403).end();
+    const rd=new RealDebrid({debridApiKey:c.debridApiKey,ip:req.clientIp});
+    const files=await rd.getFilesFromHash(r.hash);
+    const file=(files||[]).filter(f=>video(f.name)).sort((a,b)=>b.size-a.size)[0];
+    if(!file)return res.redirect(302,'/videos/not_ready.mp4');
+    const url=await rd.getDownload(file);if(!/^https:\/\//i.test(url))return res.status(502).end();
+    return res.redirect(302,url);
+  }catch(e){return res.redirect(302,e.message===ERROR.NOT_READY?'/videos/not_ready.mp4':e.message===ERROR.EXPIRED_API_KEY?'/videos/expired_api_key.mp4':'/videos/error.mp4')}
+});
 router.get('/direct-play/:id',async(req,res)=>{
   res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
   if(req.method!=='GET')return res.status(405).end();
