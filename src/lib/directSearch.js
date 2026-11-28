@@ -3,6 +3,7 @@ import express from 'express';
 import parseTorrent from 'parse-torrent';
 import RealDebrid from './debrid/realdebrid.js';
 import {ERROR} from './debrid/const.js';
+import {statusLabel,rankAccountRows} from './debrid/rdPlayback.js';
 import {PREFIX,enabledProviders,searchTorrentsByText,decodeResult,resultEnabled,torrentMeta} from './keywordTorrents.js';
 
 const router=express.Router({mergeParams:true});
@@ -83,9 +84,14 @@ router.get('/catalog/movie/direct-demo.json',(req,res)=>json(res,{metas:archiveE
 router.get('/catalog/movie/direct-search.json',(req,res)=>json(res,{metas:[]}));
 router.get('/catalog/movie/direct-search/:extra.json',safe(async(req,res)=>json(res,{metas:(await searchDirect(new URLSearchParams(req.params.extra).get('search'),cfg(req))).map(m=>withPoster(req,m))}),{metas:[]}));
 router.get('/catalog/movie/torrent-keyword-search.json',(req,res)=>json(res,{metas:[]}));
+async function rdStates(c,req){
+  if(!rdAvailable(c))return new Map();
+  try{return await new RealDebrid({debridApiKey:c.debridApiKey,ip:req.clientIp}).getAccountTorrentStates()}catch{return new Map()}
+}
 router.get('/catalog/movie/torrent-keyword-search/:extra.json',safe(async(req,res)=>{
-  const rows=await searchTorrentsByText(new URLSearchParams(req.params.extra).get('search'),cfg(req));
-  return json(res,{metas:rows.map(r=>torrentMeta(r,undefined,posterOrigin(req)))});
+  const c=cfg(req);
+  const [rows,states]=await Promise.all([searchTorrentsByText(new URLSearchParams(req.params.extra).get('search'),c),rdStates(c,req)]);
+  return json(res,{metas:rankAccountRows(rows,states).map(r=>{const m=torrentMeta(r,undefined,posterOrigin(req));return {...m,description:statusLabel(states.get(r.hash))+' • '+m.description}})});
 },{metas:[]}));
 router.get('/meta/movie/:id.json',safe(async(req,res,next)=>{
   if(req.params.id.startsWith(PREFIX)){const r=decodeResult(req.params.id);return json(res,{meta:resultEnabled(r,cfg(req))?torrentMeta(r,req.params.id,posterOrigin(req)):{}})}
@@ -102,7 +108,8 @@ router.get('/stream/movie/:id.json',safe(async(req,res,next)=>{
     const c=cfg(req),r=decodeResult(req.params.id);
     if(!resultEnabled(r,c)||!rdAvailable(c))return json(res,{streams:[]});
     const origin=(process.env.VERCEL?'https':req.protocol)+'://'+req.get('host');
-    return json(res,{streams:[{name:'Real-Debrid • '+r.source,title:torrentMeta(r).description,url:origin+req.baseUrl+'/keyword-play/'+encodeURIComponent(req.params.id)}]});
+    const states=await rdStates(c,req);
+    return json(res,{streams:[{name:'Real-Debrid • '+r.source,title:statusLabel(states.get(r.hash))+' • '+torrentMeta(r).description,url:origin+req.baseUrl+'/keyword-play/'+encodeURIComponent(req.params.id)}]});
   }
 
   const id=req.params.id,c=cfg(req);if(!directId(id))return next();if(!providerOn(id,c))return json(res,{streams:[]});
@@ -119,10 +126,7 @@ router.get('/keyword-play/:id',async(req,res)=>{
   try{
     const c=cfg(req),r=decodeResult(req.params.id);if(!rdAvailable(c)||!resultEnabled(r,c))return res.status(403).end();
     const rd=new RealDebrid({debridApiKey:c.debridApiKey,ip:req.clientIp});
-    const files=await rd.getFilesFromHash(r.hash);
-    const file=(files||[]).filter(f=>video(f.name)).sort((a,b)=>b.size-a.size)[0];
-    if(!file)return res.redirect(302,'/videos/not_ready.mp4');
-    const url=await rd.getDownload(file);if(!/^https:\/\//i.test(url))return res.status(502).end();
+    const url=await rd.resolveVideo({hash:r.hash,budgetMs:7000});if(!/^https:\/\//i.test(url))return res.status(502).end();
     return res.redirect(302,url);
   }catch(e){return res.redirect(302,e.message===ERROR.NOT_READY?'/videos/not_ready.mp4':e.message===ERROR.EXPIRED_API_KEY?'/videos/expired_api_key.mp4':'/videos/error.mp4')}
 });

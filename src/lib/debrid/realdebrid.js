@@ -1,6 +1,7 @@
 import {createHash} from 'crypto';
 import {ERROR} from './const.js';
 import {wait, isVideo} from '../util.js';
+import {accountStates, resolveSelectedVideo} from './rdPlayback.js';
 
 export default class RealDebrid {
 
@@ -23,8 +24,22 @@ export default class RealDebrid {
 
   constructor(userConfig) {
     Object.assign(this, this.constructor);
-    this.#apiKey = userConfig.debridApiKey;
+    this.#apiKey = String(userConfig.debridApiKey||'').trim();
     this.#ip = userConfig.ip || '';
+  }
+
+  async getAccountTorrentStates(){
+    const rows=await this.#request('GET','/torrents',{query:{limit:100},signal:AbortSignal.timeout(2500)});
+    return accountStates(rows);
+  }
+
+  async resolveVideo({hash,buffer,budgetMs=7000}){
+    return resolveSelectedVideo({hash,buffer,budgetMs,request:(method,path,fields,opts)=>{
+      const options={query:opts.query||{},signal:AbortSignal.timeout(Math.max(1,Math.floor(opts.timeoutMs)))};
+      if(opts.raw)options.body=fields;
+      else if(fields){options.body=new FormData();for(const [k,v] of Object.entries(fields))options.body.append(k,v)}
+      return this.#request(method,path,options);
+    }});
   }
 
   async getTorrentsCached(torrents, isValidCachedFiles){
