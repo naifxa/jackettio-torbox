@@ -18,21 +18,26 @@ export function hashHex(value){
 const magnetHash=m=>hashHex(String(m||'').match(/(?:\?|&)xt=urn:btih:([a-z0-9]+)/i)?.[1]);
 const titleText=s=>String(s||'').replace(/[\x00-\x1f\x7f]/g,' ').trim().slice(0,220);
 export function bytesFrom(s){const m=String(s||'').match(/^\s*([\d.]+)\s*(B|[KMGT]i?B)\s*$/i);return m?count(Number(m[1])*1024**'BKMGT'.indexOf(m[2][0].toUpperCase())):count(s)}
-function record(hash,title,source,size,seeders){hash=hashHex(hash);title=titleText(title);return hash&&title?{hash,title,source,size:count(size),seeders:count(seeders)}:null}
+const originName=v=>typeof v==='string'?v.replace(/[\x00-\x1f\x7f]/g,' ').replace(/\s+/g,' ').trim().slice(0,32):'';
+function originNames(values){return [...new Set((Array.isArray(values)?values:[]).map(originName).filter(Boolean))].slice(0,6)}
+function record(hash,title,source,size,seeders,origins=[]){
+  hash=hashHex(hash);title=titleText(title);origins=originNames(origins);
+  return hash&&title?{hash,title,source,size:count(size),seeders:count(seeders),...(origins.length?{origins}:{})}:null
+}
 export function parseKnaben(data){
   return (Array.isArray(data?.hits)?data.hits:[]).flatMap(h=>{
     // Require an explicit video category when supplied; no adult or software categories.
     const cats=[].concat(h.categoryId||[]).map(Number).filter(Number.isFinite);
     if(!cats.length||!cats.some(n=>Math.floor(n/1000000)===2||Math.floor(n/1000000)===5||(n>=100000&&n<200000)))return [];
     if(h.unsafe===true||h.xxx===true)return [];
-    const row=record(magnetHash(h.magnetUrl)||h.hash,h.title,'Knaben',h.bytes,h.liveSeeders||h.seeders);
+    const row=record(magnetHash(h.magnetUrl)||h.hash,h.title,'Knaben',h.bytes,h.liveSeeders||h.seeders,[h.tracker||h.cachedOrigin||h.trackerId]);
     return row?[row]:[];
   });
 }
 export function parseNyaa(data){
   return (data?.rss?.channel?.[0]?.item||[]).flatMap(h=>{
     const value=k=>h[k]?.[0];
-    const row=record(value('nyaa:infoHash'),value('title'),'Nyaa',bytesFrom(value('nyaa:size')),value('nyaa:seeders'));
+    const row=record(value('nyaa:infoHash'),value('title'),'Nyaa',bytesFrom(value('nyaa:size')),value('nyaa:seeders'),['Nyaa']);
     return row?[row]:[];
   });
 }
@@ -54,7 +59,15 @@ async function nyaa(q){
 export function enabledProviders(c){return [c.directKnaben!==false?'knaben':null,c.directNyaa===true?'nyaa':null].filter(Boolean)}
 export function mergeRows(rows){
   const byHash=new Map();
-  for(const r of rows){if(!r)continue;const previous=byHash.get(r.hash);if(!previous)byHash.set(r.hash,r);else if(r.seeders>previous.seeders)byHash.set(r.hash,r)}
+  for(const r of rows){
+    if(!r)continue;
+    const previous=byHash.get(r.hash);
+    if(!previous){byHash.set(r.hash,r);continue}
+    const best=r.seeders>previous.seeders?r:previous;
+    const other=best===r?previous:r;
+    const origins=originNames([...(best.origins||[]),...(other.origins||[])]);
+    byHash.set(r.hash,{...best,...(origins.length?{origins}:{})});
+  }
   return [...byHash.values()].sort((a,b)=>b.seeders-a.seeders||a.title.localeCompare(b.title)).slice(0,MAX_RESULTS);
 }
 export async function searchTorrentsByText(q,c,providers={knaben,nyaa}){
@@ -72,17 +85,21 @@ export async function searchTorrentsByText(q,c,providers={knaben,nyaa}){
   try{return await job}finally{if(inflight.get(key)===job)inflight.delete(key)}
 }
 export function encodeResult(r){
-  return PREFIX+r.hash+':'+Buffer.from(JSON.stringify([r.title,r.source,r.size,r.seeders])).toString('base64url');
+  return PREFIX+r.hash+':'+Buffer.from(JSON.stringify([r.title,r.source,r.size,r.seeders,r.origins||[]])).toString('base64url');
 }
 export function decodeResult(id){
   const m=/^directtorrent:([a-f0-9]{40}):([A-Za-z0-9_-]{1,2000})$/.exec(id||'');
   if(!m)return null;
-  try{const [title,source,size,seeders]=JSON.parse(Buffer.from(m[2],'base64url').toString('utf8'));if(!['Knaben','Nyaa'].includes(source))return null;return record(m[1],title,source,size,seeders)}catch{return null}
+  try{const [title,source,size,seeders,origins]=JSON.parse(Buffer.from(m[2],'base64url').toString('utf8'));if(!['Knaben','Nyaa'].includes(source))return null;return record(m[1],title,source,size,seeders,origins)}catch{return null}
 }
 export function resultEnabled(r,c){return r&&enabledProviders(c).includes(r.source.toLowerCase())}
 export function torrentMeta(r,id=encodeResult(r),origin=''){
   const size=r.size?(r.size>=1024**3?(r.size/1024**3).toFixed(2)+' GB':(r.size/1024**2).toFixed(1)+' MB'):'Unknown size';
   const quality=r.title.match(/\b(2160p|1080p|720p|480p|4k|8k)\b/i)?.[0]||'';
-  const poster=origin?`${origin}/poster.png?${new URLSearchParams({title:r.title.replace(/[._]+/g,' ').slice(0,120),tag:[quality||'Quality unknown',size,'Seeders: '+r.seeders,r.source].join('\n')})}`:null;
-  return {id,type:'movie',name:r.title,posterShape:'poster',...(poster?{poster,background:poster}:{}),description:[r.source,quality,size,r.seeders+' seeders'].filter(Boolean).join(' • ')};
+  const origins=originNames(r.origins);
+  const original=origins[0]||(r.source==='Nyaa'?'Nyaa':'Unknown');
+  const originLabel='Source: '+original+(origins.length>1?' +'+(origins.length-1):'');
+  const via='via '+r.source;
+  const poster=origin?`${origin}/poster.png?${new URLSearchParams({title:r.title.replace(/[._]+/g,' ').slice(0,120),tag:[[quality||'Quality unknown',size].join(' • '),'Seeders: '+r.seeders,originLabel.slice(0,32),via].join('\n')})}`:null;
+  return {id,type:'movie',name:r.title,posterShape:'poster',...(poster?{poster,background:poster}:{}),description:[`Source: ${origins.length?origins.join(', '):original}`,via,quality,size,r.seeders+' seeders'].filter(Boolean).join(' • ')};
 }
