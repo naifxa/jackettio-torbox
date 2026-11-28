@@ -20,6 +20,8 @@ const commonsEnabled=c=>c.directCommons!==false;
 const archiveFile=(id,name)=>'https://archive.org/download/'+encodeURIComponent(id)+'/'+String(name).split('/').map(encodeURIComponent).join('/');
 const archiveItem=(id,name)=>({id:ARCHIVE+id,type:'movie',name:plain(name)||id,poster:'https://archive.org/services/img/'+encodeURIComponent(id),description:'Internet Archive • open-license metadata'});
 const get=async url=>{const r=await fetch(url,{headers:{'User-Agent':'JackettioDirectSearch/1.0 (https://github.com/naifxa/jackettio-torbox)'},signal:AbortSignal.timeout(7000)});if(!r.ok)throw Error('Source unavailable');return r.json()};
+const posterOrigin=req=>(process.env.VERCEL?'https':req.protocol)+'://'+req.get('host');
+const withPoster=(req,m)=>m.poster?m:{...m,poster:`${posterOrigin(req)}/poster.png?${new URLSearchParams({title:String(m.name||'Video').slice(0,120),tag:'Video'})}`};
 const json=(res,data)=>res.set({'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*','Cache-Control':'no-store','Referrer-Policy':'no-referrer'}).json(data);
 const safe=(fn,fallback)=>(req,res,next)=>Promise.resolve(fn(req,res,next)).catch(()=>json(res,fallback));
 function cfg(req){try{return JSON.parse(atob(req.params.userConfig))||{}}catch{return {}}}
@@ -79,19 +81,19 @@ export function addDirectCatalogs(manifest,c){
 }
 router.get('/catalog/movie/direct-demo.json',(req,res)=>json(res,{metas:archiveEnabled(cfg(req))?[demo]:[]}));
 router.get('/catalog/movie/direct-search.json',(req,res)=>json(res,{metas:[]}));
-router.get('/catalog/movie/direct-search/:extra.json',safe(async(req,res)=>json(res,{metas:await searchDirect(new URLSearchParams(req.params.extra).get('search'),cfg(req))}),{metas:[]}));
+router.get('/catalog/movie/direct-search/:extra.json',safe(async(req,res)=>json(res,{metas:(await searchDirect(new URLSearchParams(req.params.extra).get('search'),cfg(req))).map(m=>withPoster(req,m))}),{metas:[]}));
 router.get('/catalog/movie/torrent-keyword-search.json',(req,res)=>json(res,{metas:[]}));
 router.get('/catalog/movie/torrent-keyword-search/:extra.json',safe(async(req,res)=>{
   const rows=await searchTorrentsByText(new URLSearchParams(req.params.extra).get('search'),cfg(req));
-  return json(res,{metas:rows.map(r=>torrentMeta(r))});
+  return json(res,{metas:rows.map(r=>torrentMeta(r,undefined,posterOrigin(req)))});
 },{metas:[]}));
 router.get('/meta/movie/:id.json',safe(async(req,res,next)=>{
-  if(req.params.id.startsWith(PREFIX)){const r=decodeResult(req.params.id);return json(res,{meta:resultEnabled(r,cfg(req))?torrentMeta(r,req.params.id):{}})}
+  if(req.params.id.startsWith(PREFIX)){const r=decodeResult(req.params.id);return json(res,{meta:resultEnabled(r,cfg(req))?torrentMeta(r,req.params.id,posterOrigin(req)):{}})}
 
   const id=req.params.id,c=cfg(req);if(!directId(id))return next();if(!providerOn(id,c))return json(res,{meta:{}});
   if(id===demo.id)return json(res,{meta:demo});
   if(id.startsWith(ARCHIVE)){const key=id.slice(ARCHIVE.length),x=await archiveMeta(key);return json(res,{meta:x?archiveItem(key,x.metadata.title):{}})}
-  const x=await commonsMeta(id.slice(COMMONS.length));return json(res,{meta:x?.meta||{}});
+  const x=await commonsMeta(id.slice(COMMONS.length));return json(res,{meta:x?.meta?withPoster(req,x.meta):{}});
 },{meta:{}}));
 function rdAvailable(c){return c.debridId==='realdebrid'&&typeof c.debridApiKey==='string'&&c.debridApiKey.length>0}
 const torrentFile=x=>x?.files?.find(f=>!f.private&&/_archive\.torrent$/i.test(f.name)&&Number(f.size)>0&&Number(f.size)<5000000);

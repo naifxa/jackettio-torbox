@@ -80,8 +80,9 @@ export function decodeResult(id){
   try{const [title,source,size,seeders]=JSON.parse(Buffer.from(m[2],'base64url').toString('utf8'));if(!['Knaben','Nyaa'].includes(source))return null;return record(m[1],title,source,size,seeders)}catch{return null}
 }
 export function resultEnabled(r,c){return r&&enabledProviders(c).includes(r.source.toLowerCase())}
-export function torrentMeta(r,id=encodeResult(r)){
+export function torrentMeta(r,id=encodeResult(r),origin=''){
   const size=r.size?((r.size/1024**3).toFixed(2)+' GB'):'Unknown size';
   const quality=r.title.match(/\b(2160p|1080p|720p|480p|4k|8k)\b/i)?.[0]||'';
-  return {id,type:'movie',name:r.title,posterShape:'poster',description:[r.source,quality,size,r.seeders+' seeders'].filter(Boolean).join(' • ')};
+  const poster=origin?`${origin}/poster.png?${new URLSearchParams({title:r.title.replace(/[._]+/g,' ').slice(0,120),tag:[r.source,quality].filter(Boolean).join(' • ')})}`:null;
+  return {id,type:'movie',name:r.title,posterShape:'poster',...(poster?{poster,background:poster}:{}),description:[r.source,quality,size,r.seeders+' seeders'].filter(Boolean).join(' • ')};
 }
