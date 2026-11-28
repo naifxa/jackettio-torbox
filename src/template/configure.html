@@ -60,6 +60,8 @@
           <label class="d-block"><input class="form-check-input me-1" type="checkbox" v-model="form.directCommons"> Wikimedia Commons (open-license direct video)</label>
           <label class="d-block"><input class="form-check-input me-1" type="checkbox" v-model="form.directKnaben"> Knaben (torrent meta-indexer)</label>
           <label class="d-block"><input class="form-check-input me-1" type="checkbox" v-model="form.directNyaa"> Nyaa (anime RSS)</label>
+          <label class="d-block mt-2"><input class="form-check-input me-1" type="checkbox" v-model="form.directHideBlocked"> Hide Blocked Torrents (Real-Debrid)</label>
+          <small class="text-muted d-block">Hide results previously confirmed blocked by Real-Debrid during this server instance. Does not check or bypass restrictions.</small>
           <label for="direct-max-results" class="form-label mt-3">Max Search Results (Torrent Keyword Search)</label>
           <select id="direct-max-results" v-model.number="form.directMaxResults" class="form-select">
             <option :value="100">100</option><option :value="300">300</option><option :value="500">500 (Recommended)</option><option :value="1000">1000</option>
@@ -264,6 +266,7 @@
 
           const form = ref({
             directMaxResults: [100,300,500,1000].includes(Number(defaultUserConfig.directMaxResults)) ? Number(defaultUserConfig.directMaxResults) : 500,
+            directHideBlocked: defaultUserConfig.directHideBlocked !== false,
             directBrowseQuery: defaultUserConfig.directBrowseQuery || 'Big Buck Bunny',
             directKnaben: defaultUserConfig.directKnaben !== false,
             directNyaa: defaultUserConfig.directNyaa === true,

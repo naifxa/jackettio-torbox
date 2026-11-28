@@ -5,6 +5,7 @@ import RealDebrid from './debrid/realdebrid.js';
 import {ERROR} from './debrid/const.js';
 import {statusLabel,rankAccountRows} from './debrid/rdPlayback.js';
 import {playbackFailure} from './debrid/rdDiagnostics.js';
+import {blockedTorrents} from './debrid/rdBlocked.js';
 import {GENRES,parseSearchFilters,filterTorrentRows} from './torrentFilters.js';
 import {searchOffset} from './searchPagination.js';
 import {PREFIX,enabledProviders,searchTorrentsPage,decodeResult,resultEnabled,torrentMeta} from './keywordTorrents.js';
@@ -97,10 +98,10 @@ router.get(['/catalog/movie/torrent-keyword-search.json','/catalog/movie/torrent
   // Start account lookup concurrently; only readiness filters need it before scanning.
   const stateJob=rdStates(c,req);
   const filterStates=filter.rd?await stateJob:new Map();
-  const rows=await searchTorrentsPage(query,c,{skip,match:r=>filterTorrentRows([r],filterStates,filter).length>0});
+  const rows=await searchTorrentsPage(query,c,{skip,match:r=>(c.directHideBlocked===false||!isBlocked(c,r))&&filterTorrentRows([r],filterStates,filter).length>0});
   const states=await stateJob;
   // Rank within the current page, not across pages (avoids moving earlier results).
-  return json(res,{metas:rankAccountRows(rows,states).map(r=>{const m=torrentMeta(r,undefined,posterOrigin(req));return {...m,description:statusLabel(states.get(r.hash))+' • '+m.description}})});
+  return json(res,{metas:rankAccountRows(rows,states).map(r=>{const m=torrentMeta(r,undefined,posterOrigin(req));return {...m,description:(isBlocked(c,r)?'Blocked by Real-Debrid':statusLabel(states.get(r.hash)))+' • '+m.description}})});
 },{metas:[]}));
 router.get('/meta/movie/:id.json',safe(async(req,res,next)=>{
   if(req.params.id.startsWith(PREFIX)){const r=decodeResult(req.params.id);return json(res,{meta:resultEnabled(r,cfg(req))?torrentMeta(r,req.params.id,posterOrigin(req)):{}})}
@@ -110,6 +111,7 @@ router.get('/meta/movie/:id.json',safe(async(req,res,next)=>{
   if(id.startsWith(ARCHIVE)){const key=id.slice(ARCHIVE.length),x=await archiveMeta(key);return json(res,{meta:x?archiveItem(key,x.metadata.title):{}})}
   const x=await commonsMeta(id.slice(COMMONS.length));return json(res,{meta:x?.meta?withPoster(req,x.meta):{}});
 },{meta:{}}));
+const isBlocked=(c,r)=>rdAvailable(c)&&blockedTorrents.has(c.debridApiKey,r?.hash);
 function rdAvailable(c){return c.debridId==='realdebrid'&&typeof c.debridApiKey==='string'&&c.debridApiKey.length>0}
 const torrentFile=x=>x?.files?.find(f=>!f.private&&/_archive\.torrent$/i.test(f.name)&&Number(f.size)>0&&Number(f.size)<5000000);
 router.get('/stream/movie/:id.json',safe(async(req,res,next)=>{
@@ -117,6 +119,7 @@ router.get('/stream/movie/:id.json',safe(async(req,res,next)=>{
     const c=cfg(req),r=decodeResult(req.params.id);
     if(!resultEnabled(r,c)||!rdAvailable(c))return json(res,{streams:[]});
     const origin=(process.env.VERCEL?'https':req.protocol)+'://'+req.get('host');
+    if(isBlocked(c,r))return json(res,{streams:[{name:'Real-Debrid • Blocked',title:'Legal restriction (451 / 35)',url:origin+'/videos/rd_blocked.mp4'}]});
     const states=await rdStates(c,req);
     return json(res,{streams:[{name:'Real-Debrid • '+r.source,title:statusLabel(states.get(r.hash))+' • '+torrentMeta(r).description,url:origin+req.baseUrl+'/keyword-play/'+encodeURIComponent(req.params.id)}]});
   }
@@ -132,12 +135,14 @@ router.get('/stream/movie/:id.json',safe(async(req,res,next)=>{
 router.get('/keyword-play/:id',async(req,res)=>{
   res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
   if(req.method!=='GET')return res.status(405).end();
+  const c=cfg(req),r=decodeResult(req.params.id);
   try{
-    const c=cfg(req),r=decodeResult(req.params.id);if(!rdAvailable(c)||!resultEnabled(r,c))return res.status(403).end();
+    if(!rdAvailable(c)||!resultEnabled(r,c))return res.status(403).end();
+    if(isBlocked(c,r))return playbackFailure(res,{rdReason:'rd_blocked',rdStage:'cached_block'},'keyword-play');
     const rd=new RealDebrid({debridApiKey:c.debridApiKey,ip:req.clientIp});
     const url=await rd.resolveVideo({hash:r.hash,budgetMs:7000});if(!/^https:\/\//i.test(url))return res.status(502).end();
     return res.redirect(302,url);
-  }catch(e){return playbackFailure(res,e,'keyword-play')}
+  }catch(e){if(rdAvailable(c)&&r)blockedTorrents.remember(c.debridApiKey,r.hash,e);return playbackFailure(res,e,'keyword-play')}
 });
 router.get('/direct-play/:id',async(req,res)=>{
   res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});

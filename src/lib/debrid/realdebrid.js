@@ -200,7 +200,7 @@ export default class RealDebrid {
 
     if(!res.ok || data?.error_code){
       const code=Number(data?.error_code)||0;
-      const reason={8:'expired_api_key',9:'access_denied',10:'two_factor_auth',11:'two_factor_auth',20:'not_premium',34:'rate_limit'}[code]||(res.status===429?'rate_limit':res.status===401?'expired_api_key':'rd_api_error');
+      const reason={8:'expired_api_key',9:'access_denied',10:'two_factor_auth',11:'two_factor_auth',20:'not_premium',34:'rate_limit',35:'rd_blocked'}[code]||(res.status===451?'rd_blocked':res.status===429?'rate_limit':res.status===401?'expired_api_key':'rd_api_error');
       const fail=message=>Object.assign(new Error(message),{rdReason:reason,httpStatus:res.status,rdCode:code});
       switch(code){
         case 8:
