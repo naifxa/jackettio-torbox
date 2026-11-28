@@ -60,6 +60,11 @@
           <label class="d-block"><input class="form-check-input me-1" type="checkbox" v-model="form.directCommons"> Wikimedia Commons (open-license direct video)</label>
           <label class="d-block"><input class="form-check-input me-1" type="checkbox" v-model="form.directKnaben"> Knaben (torrent meta-indexer)</label>
           <label class="d-block"><input class="form-check-input me-1" type="checkbox" v-model="form.directNyaa"> Nyaa (anime RSS)</label>
+          <label for="direct-max-results" class="form-label mt-3">Max Search Results (Torrent Keyword Search)</label>
+          <select id="direct-max-results" v-model.number="form.directMaxResults" class="form-select">
+            <option :value="100">100</option><option :value="300">300</option><option :value="500">500 (Recommended)</option><option :value="1000">1000</option>
+          </select>
+          <small class="text-muted d-block">Results are loaded in pages of up to 100 when supported by Stremio. Actual results depend on source coverage and filters.</small>
           <label for="direct-browse-query" class="form-label mt-3">Discover default search</label>
           <input id="direct-browse-query" v-model="form.directBrowseQuery" maxlength="120" class="form-control" placeholder="Big Buck Bunny">
           <small class="text-muted d-block mb-2">Used in Discover when the client does not send a search query. Search also accepts source:&quot;Example Index&quot; quality:1080p seeds:10 rd:ready.</small>
@@ -258,6 +263,7 @@
           }
 
           const form = ref({
+            directMaxResults: [100,300,500,1000].includes(Number(defaultUserConfig.directMaxResults)) ? Number(defaultUserConfig.directMaxResults) : 500,
             directBrowseQuery: defaultUserConfig.directBrowseQuery || 'Big Buck Bunny',
             directKnaben: defaultUserConfig.directKnaben !== false,
             directNyaa: defaultUserConfig.directNyaa === true,

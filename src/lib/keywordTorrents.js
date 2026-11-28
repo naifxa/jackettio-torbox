@@ -1,6 +1,7 @@
 // Keyword-only provider interface, inspired by Magnetio's Apache-2.0
 // scraper provider architecture. Independently implemented for Jackettio.
 import {parseStringPromise} from 'xml2js';
+import {RAW_PAGE_SIZE,collectSearchPage,maxSearchResults} from './searchPagination.js';
 
 export const PREFIX='directtorrent:';
 const MAX_RESULTS=60, TTL=120000, MAX_CACHE=100;
@@ -42,22 +43,27 @@ export function parseNyaa(data){
   });
 }
 async function request(url,options={}){
-  const r=await fetch(url,{...options,headers:{'User-Agent':'JackettioKeywordSearch/1.0','Accept':'application/json, application/rss+xml, application/xml',...options.headers},signal:AbortSignal.timeout(6500),redirect:'error'});
+  const r=await fetch(url,{...options,headers:{'User-Agent':'JackettioKeywordSearch/1.0','Accept':'application/json, application/rss+xml, application/xml',...options.headers},signal:options.signal||AbortSignal.timeout(6500),redirect:'error'});
   if(!r.ok)throw Error('Provider HTTP '+r.status);
   return r;
 }
-async function knaben(q){
-  const r=await request('https://api.knaben.org/v1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:q,search_type:'100%',size:50,order_by:'seeders',order_direction:'desc',hide_unsafe:true})});
-  return parseKnaben(await r.json());
+async function knabenBatch(q,from=0,size=RAW_PAGE_SIZE,timeoutMs=6500){
+  const r=await request('https://api.knaben.org/v1',{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(Math.max(1,Math.min(6500,Math.floor(timeoutMs)))),body:JSON.stringify({query:q,search_type:'100%',from,size,order_by:'seeders',order_direction:'desc',hide_unsafe:true,hide_xxx:true})});
+  const data=await r.json();
+  if(!Array.isArray(data?.hits))throw Error('Invalid provider response');
+  const total=data.total;
+  const more=data.hits.length===size && !(total?.relation==='eq'&&Number(total.value)<=from+size);
+  return {rows:parseKnaben(data),more};
 }
-async function nyaa(q){
+async function knaben(q){return (await knabenBatch(q,0,50)).rows}
+async function nyaa(q,timeoutMs=6500){
   const url=new URL('https://nyaa.si/');
   for(const [k,v] of Object.entries({page:'rss',q,c:'1_0',f:'0',s:'seeders',o:'desc'}))url.searchParams.set(k,v);
-  const r=await request(url);
+  const r=await request(url,{signal:AbortSignal.timeout(Math.max(1,Math.min(6500,Math.floor(timeoutMs))))});
   return parseNyaa(await parseStringPromise(await r.text(),{explicitArray:true}));
 }
 export function enabledProviders(c){return [c.directKnaben!==false?'knaben':null,c.directNyaa===true?'nyaa':null].filter(Boolean)}
-export function mergeRows(rows){
+export function mergeRows(rows,max=MAX_RESULTS){
   const byHash=new Map();
   for(const r of rows){
     if(!r)continue;
@@ -68,7 +74,7 @@ export function mergeRows(rows){
     const origins=originNames([...(best.origins||[]),...(other.origins||[])]);
     byHash.set(r.hash,{...best,...(origins.length?{origins}:{})});
   }
-  return [...byHash.values()].sort((a,b)=>b.seeders-a.seeders||a.title.localeCompare(b.title)).slice(0,MAX_RESULTS);
+  return [...byHash.values()].sort((a,b)=>b.seeders-a.seeders||a.title.localeCompare(b.title)||a.hash.localeCompare(b.hash)).slice(0,max);
 }
 export async function searchTorrentsByText(q,c,providers={knaben,nyaa}){
   q=queryText(q);const ids=enabledProviders(c);if(!q||!ids.length)return [];
@@ -83,6 +89,34 @@ export async function searchTorrentsByText(q,c,providers={knaben,nyaa}){
   })();
   if(useCache&&inflight.size<100)inflight.set(key,job);
   try{return await job}finally{if(inflight.get(key)===job)inflight.delete(key)}
+}
+// Cache individual provider batches, not user account state or credentials.
+const batchCache=new Map(),batchInflight=new Map();
+const BATCH_TTL=120000, MAX_BATCH_CACHE=64;
+async function cachedBatch(key,loader){
+  const hit=batchCache.get(key);
+  if(hit&&hit.expires>Date.now())return hit.value;
+  if(batchInflight.has(key))return batchInflight.get(key);
+  const job=Promise.resolve().then(loader).then(value=>{
+    batchCache.delete(key);batchCache.set(key,{value,expires:Date.now()+BATCH_TTL});
+    while(batchCache.size>MAX_BATCH_CACHE)batchCache.delete(batchCache.keys().next().value);
+    return value;
+  });
+  if(batchInflight.size<64)batchInflight.set(key,job);
+  try{return await job}finally{if(batchInflight.get(key)===job)batchInflight.delete(key)}
+}
+export async function searchTorrentsPage(q,c,{skip=0,match=()=>true,providers={knaben:knabenBatch,nyaa},budgetMs=7200}={}){
+  q=queryText(q);const ids=enabledProviders(c);if(!q||!ids.length)return [];
+  const useCache=providers.knaben===knabenBatch&&providers.nyaa===nyaa;
+  const load=(id,offset,fn)=>useCache?cachedBatch(JSON.stringify([id,q,offset]),fn):fn();
+  return collectSearchPage({skip,limit:maxSearchResults(c),match,budgetMs,mergeBatch:rows=>mergeRows(rows,RAW_PAGE_SIZE+500),loadBatch:async(offset,left)=>{
+    const tasks=[];
+    if(ids.includes('knaben'))tasks.push(load('knaben',offset,()=>providers.knaben(q,offset,RAW_PAGE_SIZE,left)).then(x=>({id:'knaben',...x})));
+    // RSS is a single feed; do not invent upstream pagination.
+    if(offset===0&&ids.includes('nyaa'))tasks.push(load('nyaa',0,()=>providers.nyaa(q,left)).then(rows=>({id:'nyaa',rows,more:false})));
+    const results=(await Promise.allSettled(tasks)).filter(x=>x.status==='fulfilled').map(x=>x.value);
+    return {rows:results.flatMap(x=>x.rows),more:results.some(x=>x.id==='knaben'&&x.more)};
+  }});
 }
 export function encodeResult(r){
   return PREFIX+r.hash+':'+Buffer.from(JSON.stringify([r.title,r.source,r.size,r.seeders,r.origins||[]])).toString('base64url');
