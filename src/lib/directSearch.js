@@ -9,6 +9,7 @@ import {createPlaybackTrace} from './debrid/rdTrace.js';
 import {blockedTorrents} from './debrid/rdBlocked.js';
 import {GENRES,CATEGORY_GROUPS,parseSearchFilters,filterTorrentRows} from './torrentFilters.js';
 import {facetRows,categoryGroup} from './torrentMetadata.js';
+import {createSourceReport} from './sourceReport.js';
 import {searchOffset} from './searchPagination.js';
 import {PREFIX,enabledProviders,searchTorrentsPage,decodeResult,resultEnabled,torrentMeta} from './keywordTorrents.js';
 
@@ -97,10 +98,10 @@ async function rdStates(c,req){
   if(!rdAvailable(c))return new Map();
   try{return await new RealDebrid({debridApiKey:c.debridApiKey,ip:req.clientIp}).getAccountTorrentStates()}catch{return new Map()}
 }
-async function keywordPage(req,c,query,filter,skip,group){
+async function keywordPage(req,c,query,filter,skip,group,report){
   const stateJob=rdStates(c,req);
   const filterStates=filter.rd?await stateJob:new Map();
-  const rows=await searchTorrentsPage(query,c,{skip,filter,match:r=>(!group||categoryGroup(r)===group)&&(c.directHideBlocked===false||!isBlocked(c,r))&&filterTorrentRows([r],filterStates,filter).length>0});
+  const rows=await searchTorrentsPage(query,c,{skip,filter,report,match:r=>(!group||categoryGroup(r)===group)&&(c.directHideBlocked===false||!isBlocked(c,r))&&filterTorrentRows([r],filterStates,filter).length>0});
   const states=await stateJob;
   const ordered=filter.sort==='seeders'?rankAccountRows(rows,states):rows;
   return {rows:ordered,metas:ordered.map(r=>{const m=torrentMeta(r,undefined,posterOrigin(req));return {...m,description:(isBlocked(c,r)?'Previously blocked by Real-Debrid':statusLabel(states.get(r.hash)))+' • '+m.description}})};
@@ -114,6 +115,7 @@ router.get(catalogPaths,safe(async(req,res)=>{
   const {metas}=await keywordPage(req,c,query,filter,searchOffset(extra.get('skip')),group);
   return json(res,{metas});
 },{metas:[]}));
+router.get('/advanced-sources.json',(req,res)=>json(res,createSourceReport(cfg(req)).result()));
 router.get('/advanced-search.json',safe(async(req,res)=>{
   const c=cfg(req);
   const parts=['source','provider','category','tag','quality','seeds','rd','sort'].flatMap(k=>{
@@ -123,8 +125,10 @@ router.get('/advanced-search.json',safe(async(req,res)=>{
   const raw=[String(req.query.q||'').slice(0,120),...parts].join(' ');
   const {query,filter}=parseSearchFilters(raw,null,{...c,allowEmptyQuery:true});
   const skip=searchOffset(req.query.skip);
-  const {rows,metas}=await keywordPage(req,c,query,filter,skip);
-  return json(res,{metas,facets:facetRows(rows),nextSkip:metas.length===100?skip+100:null});
+  const report=createSourceReport(c);
+  const {rows,metas}=await keywordPage(req,c,query,filter,skip,undefined,report);
+  const sourceReport=report.result(),facets=facetRows(rows);
+  return json(res,{metas,facets:{...facets,sources:[...new Set([...sourceReport.sources,...facets.sources])]},sourceReport,nextSkip:metas.length===100?skip+100:null});
 },{metas:[],facets:{sources:[],categories:[],tags:[]},nextSkip:null}));
 router.get('/meta/movie/:id.json',safe(async(req,res,next)=>{
   if(req.params.id.startsWith(PREFIX)){const r=decodeResult(req.params.id);return json(res,{meta:resultEnabled(r,cfg(req))?torrentMeta(r,req.params.id,posterOrigin(req)):{}})}

@@ -1,6 +1,7 @@
 // Keyword-only provider interface, inspired by Magnetio's Apache-2.0
 // scraper provider architecture. Independently implemented for Jackettio.
 import {parseStringPromise} from 'xml2js';
+import {hitSource,sourceName} from './sourceReport.js';
 import {normalizeMetadata,videoCategoryId,sortSpec,compareRows} from './torrentMetadata.js';
 import {RAW_PAGE_SIZE,collectSearchPage,maxSearchResults} from './searchPagination.js';
 
@@ -33,7 +34,7 @@ export function parseKnaben(data){
     const cats=[].concat(h.categoryId||[]).map(Number).filter(Number.isFinite);
     if(!cats.length||!cats.some(n=>Math.floor(n/1000000)===2||Math.floor(n/1000000)===5||(n>=100000&&n<200000)))return [];
     if(h.unsafe===true||h.xxx===true)return [];
-    const row=record(magnetHash(h.magnetUrl)||h.hash,h.title,'Knaben',h.bytes,h.liveSeeders||h.seeders,[h.tracker||h.cachedOrigin||h.trackerId],{category:h.category,categoryIds:cats,description:h.description,tags:h.tags,date:h.date,peers:h.peers});
+    const row=record(magnetHash(h.magnetUrl)||h.hash,h.title,'Knaben',h.bytes,h.liveSeeders||h.seeders,[hitSource(h)],{category:h.category,categoryIds:cats,description:h.description,tags:h.tags,date:h.date,peers:h.peers});
     return row?[row]:[];
   });
 }
@@ -57,7 +58,17 @@ async function knabenBatch(q,from=0,size=RAW_PAGE_SIZE,timeoutMs=6500,filter={})
   if(!Array.isArray(data?.hits))throw Error('Invalid provider response');
   const total=data.total;
   const more=data.hits.length===size && !(total?.relation==='eq'&&Number(total.value)<=from+size);
-  return {rows:parseKnaben(data),more};
+  const rows=parseKnaben(data),counts=new Map();
+  for(const hit of data.hits){
+    const source=hitSource(hit),s=counts.get(source)||{source,returned:0,eligible:0,missingHash:0,excluded:0};
+    s.returned++;
+    const accepted=parseKnaben({hits:[hit]}).length>0;
+    if(accepted)s.eligible++;
+    else if(!magnetHash(hit.magnetUrl)&&!hashHex(hit.hash))s.missingHash++;
+    else s.excluded++;
+    counts.set(source,s);
+  }
+  return {rows,more,stats:[...counts.values()]};
 }
 async function knaben(q){return (await knabenBatch(q,0,50)).rows}
 async function nyaa(q,timeoutMs=6500,filter={}){
@@ -110,15 +121,15 @@ async function cachedBatch(key,loader){
   if(batchInflight.size<64)batchInflight.set(key,job);
   try{return await job}finally{if(batchInflight.get(key)===job)batchInflight.delete(key)}
 }
-export async function searchTorrentsPage(q,c,{skip=0,match=()=>true,filter={},providers={knaben:knabenBatch,nyaa},budgetMs=7200}={}){
+export async function searchTorrentsPage(q,c,{skip=0,match=()=>true,filter={},providers={knaben:knabenBatch,nyaa},budgetMs=7200,report}={}){
   q=queryText(q);const ids=enabledProviders(c).filter(id=>(!String(filter.category||'').startsWith('knaben:')||id==='knaben')&&(!String(filter.category||'').startsWith('nyaa:')||id==='nyaa')&&(!filter.provider||filter.provider.toLowerCase()===id));if(!ids.length)return [];
   const useCache=providers.knaben===knabenBatch&&providers.nyaa===nyaa;
   const load=(id,offset,fn)=>useCache?cachedBatch(JSON.stringify([id,q,offset,filter.category||'',filter.sort||'seeders']),fn):fn();
   return collectSearchPage({skip,limit:maxSearchResults(c),match,budgetMs,mergeBatch:rows=>mergeRows(rows,RAW_PAGE_SIZE+500,filter.sort),loadBatch:async(offset,left)=>{
     const tasks=[];
-    if(ids.includes('knaben'))tasks.push(load('knaben',offset,()=>providers.knaben(q,offset,RAW_PAGE_SIZE,left,filter)).then(x=>({id:'knaben',...x})));
+    if(ids.includes('knaben'))tasks.push(load('knaben',offset,()=>providers.knaben(q,offset,RAW_PAGE_SIZE,left,filter)).then(x=>{report?.note('knaben','ok',x.stats||[]);return {id:'knaben',...x}},e=>{report?.note('knaben','error');throw e}));
     // RSS is a single feed; do not invent upstream pagination.
-    if(offset===0&&ids.includes('nyaa'))tasks.push(load('nyaa',0,()=>providers.nyaa(q,left,filter)).then(rows=>({id:'nyaa',rows,more:false})));
+    if(offset===0&&ids.includes('nyaa'))tasks.push(load('nyaa',0,()=>providers.nyaa(q,left,filter)).then(rows=>{report?.note('nyaa','ok',[{source:'Nyaa',returned:rows.length,eligible:rows.length}]);return {id:'nyaa',rows,more:false}},e=>{report?.note('nyaa','error');throw e}));
     const results=(await Promise.allSettled(tasks)).filter(x=>x.status==='fulfilled').map(x=>x.value);
     return {rows:results.flatMap(x=>x.rows),more:results.some(x=>x.id==='knaben'&&x.more)};
   }});

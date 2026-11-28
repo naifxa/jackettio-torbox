@@ -1,5 +1,6 @@
 // Filters apply to the provider result set, not the entire remote index.
 import {categoryGroup,categoryValue} from './torrentMetadata.js';
+import {sourceName} from './sourceReport.js';
 export const CATEGORY_GROUPS=['Movies','TV','Anime','Documentary','Other Videos'];
 export const GENRES=['All','Source: The Pirate Bay','Source: 1337x','Source: RuTracker','Source: YTS','Source: EZTV','Source: Nyaa','Source: Unknown','Provider: Knaben','Provider: Nyaa','Quality: 4K','Quality: 1080p','Quality: 720p','Seeders: 10+','Seeders: 50+','Seeders: 100+','RD: Ready','RD: Pending',...CATEGORY_GROUPS.map(c=>'Category: '+c)];
 const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'');
@@ -22,7 +23,7 @@ export function parseSearchFilters(raw,genre,config={}){
 export function filterTorrentRows(rows,states,filter){
   return rows.filter(r=>{
     const origins=Array.isArray(r.origins)&&r.origins.length?r.origins:r.source==='Nyaa'?['Nyaa']:['Unknown'];
-    if(filter.source&&!origins.some(x=>canonical(x)===canonical(filter.source)))return false;
+    if(filter.source&&!origins.some(x=>canonical(sourceName(x))===canonical(sourceName(filter.source))))return false;
     if(filter.provider&&canonical(r.source)!==canonical(filter.provider))return false;
     if(filter.quality&&qualityOf(r)!==canonical(filter.quality))return false;
     if(filter.category&&![categoryGroup(r),categoryValue(r),r.metadata?.category].some(v=>v&&canonical(v)===canonical(filter.category))&&!(String(filter.category).startsWith('knaben:')&&r.metadata?.categoryIds?.includes(Number(filter.category.slice(7)))))return false;

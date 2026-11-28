@@ -567,7 +567,7 @@ app.get('/:userConfig?/configure', async(req, res) => {
 app.get("/:userConfig?/manifest.json", async(req, res) => {
   const manifest = {
     id: config.addonId,
-    version: '1.7.47', // addon protocol revision for integrated direct search
+    version: '1.7.48', // addon protocol revision for integrated direct search
     name: config.addonName,
     description: config.addonDescription,
     icon: `${req.hostname == 'localhost' ? 'http' : 'https'}://${req.hostname}/icon`,

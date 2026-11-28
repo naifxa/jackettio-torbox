@@ -1,0 +1,4 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createSourceReport,hitSource,sourceName} from '../src/lib/sourceReport.js';
+test('source directory independent from result counts',()=>{const r=createSourceReport({directNyaa:false});assert.ok(r.result().sources.includes('1337x'));assert.equal(r.result().providers[0].status,'not_requested');r.note('knaben','ok',[{source:'The Pirate Bay (proxy)',returned:5,eligible:3,missingHash:2,excluded:0}]);r.note('knaben','error');const d=r.result();assert.equal(d.providers[0].status,'partial');assert.equal(d.counts[0].source,'The Pirate Bay');assert.equal(d.counts[0].missingHash,2);assert.equal(d.providers[1].status,'disabled');assert.equal(hitSource({trackerId:'rutrackerorg'}),'RuTracker');assert.equal(sourceName('Nyaa.si'),'Nyaa')});
