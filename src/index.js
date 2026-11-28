@@ -20,6 +20,7 @@ import {generatePoster, generatePosterSvg} from './lib/poster.js';
 import {applyMediaflowProxyIfNeeded, updateUserConfigWithMediaFlowIp} from './lib/mediaflowProxy.js';
 import pLimit from 'p-limit';
 import rdSearch from './lib/rdSearch.js';
+import directSearch, {addDirectCatalogs} from './lib/directSearch.js';
 
 const converter = new showdown.Converter();
 const welcomeMessageHtml = config.welcomeMessage ? `${converter.makeHtml(config.welcomeMessage)}<div class="my-4 border-top border-secondary-subtle"></div>` : '';
@@ -486,6 +487,8 @@ app.use((req, res, next) => {
 app.use(compression());
 // Isolated search preview; keep private addon paths out of the original request logger.
 app.use('/rd-search', rdSearch);
+// Direct search requests bypass the original path logger (configured URLs contain credentials).
+app.use('/:userConfig', directSearch);
 app.use(express.static(path.join(import.meta.dirname, 'static'), {maxAge: 86400e3}));
 
 app.get('/', (req, res) => {
@@ -564,7 +567,7 @@ app.get('/:userConfig?/configure', async(req, res) => {
 app.get("/:userConfig?/manifest.json", async(req, res) => {
   const manifest = {
     id: config.addonId,
-    version: addon.version,
+    version: '1.7.37', // addon protocol revision for integrated direct search
     name: config.addonName,
     description: config.addonDescription,
     icon: `${req.hostname == 'localhost' ? 'http' : 'https'}://${req.hostname}/icon`,
@@ -610,6 +613,7 @@ app.get("/:userConfig?/manifest.json", async(req, res) => {
         }
       ];
     }
+    addDirectCatalogs(manifest, userConfig);
   }
   respond(res, manifest);
 });

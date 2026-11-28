@@ -30,7 +30,7 @@
         <h5 class="mt-4">Indexers</h5>
         <div class="ps-2 border-start border-secondary-subtle">
           <div class="mb-3 alert alert-warning" v-if="indexers.length == 0">
-            No indexers available, Jackett instance does not seem to be configured correctly.
+            No external Jackett indexers configured. Direct search below works without Jackett.
           </div>
           <div class="mb-3" v-if="indexers.length >= 1 && !immulatableUserConfigKeys.includes('indexers')">
             <label>Indexers enabled:</label>
@@ -54,6 +54,12 @@
           </div>
         </div>
 
+        <h5 class="mt-4">Direct Search (no Jackett required)</h5>
+        <div class="ps-2 border-start border-secondary-subtle">
+          <label class="d-block"><input class="form-check-input me-1" type="checkbox" v-model="form.directArchive"> Internet Archive (open-license videos and available torrents)</label>
+          <label class="d-block"><input class="form-check-input me-1" type="checkbox" v-model="form.directCommons"> Wikimedia Commons (open-license direct video)</label>
+          <small class="text-muted">Search by any keywords in Stremio. Results depend on the selected sources. Real-Debrid is used for supported Archive torrents only when you choose that stream.</small>
+        </div>
         <h5 class="mt-4">Filters & Sorts</h5>
         <div class="ps-2 border-start border-secondary-subtle">
           <div class="mb-3" v-if="!immulatableUserConfigKeys.includes('qualities')">
@@ -224,6 +230,8 @@
           }
 
           const form = ref({
+            directArchive: defaultUserConfig.directArchive !== false,
+            directCommons: defaultUserConfig.directCommons !== false,
             maxTorrents: defaultUserConfig.maxTorrents,
             priotizePackTorrents: defaultUserConfig.priotizePackTorrents,
             excludeKeywords: defaultUserConfig.excludeKeywords.join(','),
@@ -264,7 +272,7 @@
                 throw new Error(`Quality is required`);
               }
 
-              if(!userConfig.indexers.length && indexers.length){
+              if(!userConfig.indexers.length && indexers.length && !userConfig.directArchive && !userConfig.directCommons){
                 throw new Error(`Indexer is required`);
               }
 
