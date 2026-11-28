@@ -206,6 +206,7 @@
           <div v-if="error" class="text-danger ms-2">{{error}}</div>
           <div class="ms-auto">
             <a v-if="manifestUrl" :href="manifestUrl" class="btn btn-outline-primary">Install in Stremio</a>
+            <a v-if="manifestUrl" :href="'/advanced-search.html#'+encodeURIComponent(httpsManifestUrl)" class="btn btn-outline-secondary" target="_blank" rel="noopener noreferrer">Advanced Search</a>
           </div>
         </div>
         <div v-if="manifestUrl" class="mb-3">

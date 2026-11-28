@@ -7,7 +7,8 @@ import {statusLabel,rankAccountRows} from './debrid/rdPlayback.js';
 import {playbackFailure} from './debrid/rdDiagnostics.js';
 import {createPlaybackTrace} from './debrid/rdTrace.js';
 import {blockedTorrents} from './debrid/rdBlocked.js';
-import {GENRES,parseSearchFilters,filterTorrentRows} from './torrentFilters.js';
+import {GENRES,CATEGORY_GROUPS,parseSearchFilters,filterTorrentRows} from './torrentFilters.js';
+import {facetRows,categoryGroup} from './torrentMetadata.js';
 import {searchOffset} from './searchPagination.js';
 import {PREFIX,enabledProviders,searchTorrentsPage,decodeResult,resultEnabled,torrentMeta} from './keywordTorrents.js';
 
@@ -81,7 +82,11 @@ export function addDirectCatalogs(manifest,c){
   manifest.resources=[...new Set([...manifest.resources,'catalog','meta'])];
   manifest.idPrefixes=[...new Set([...manifest.idPrefixes,ARCHIVE,COMMONS,PREFIX])];
   if(archiveEnabled(c)||commonsEnabled(c))manifest.catalogs.push({type:'movie',id:'direct-search',name:'Direct Video Search',extra:[{name:'search',isRequired:true}],extraSupported:['search'],extraRequired:['search']});
-  if(enabledProviders(c).length)manifest.catalogs.push({type:'movie',id:'torrent-keyword-search',name:'Jackettio Torrent Search',extra:[{name:'search',isRequired:false},{name:'genre',isRequired:false,options:GENRES},{name:'skip',isRequired:false}],extraSupported:['search','genre','skip'],extraRequired:[],genres:GENRES});
+  if(enabledProviders(c).length){
+    const catalog=(id,name,genres)=>({type:'movie',id,name,extra:[{name:'search',isRequired:false},{name:'genre',isRequired:false,options:genres},{name:'skip',isRequired:false}],extraSupported:['search','genre','skip'],extraRequired:[],genres});
+    manifest.catalogs.push(catalog('torrent-keyword-search','Jackettio Torrent Search',GENRES));
+    for(const group of CATEGORY_GROUPS)manifest.catalogs.push(catalog('torrent-section-'+group.toLowerCase().replace(/ /g,'-'),'Jackettio • '+group,GENRES.filter(g=>g==='All'||g.startsWith('Source:'))));
+  }
   if(archiveEnabled(c))manifest.catalogs.push({type:'movie',id:'direct-demo',name:'Open Video Demo'});
   return manifest;
 }
@@ -92,18 +97,35 @@ async function rdStates(c,req){
   if(!rdAvailable(c))return new Map();
   try{return await new RealDebrid({debridApiKey:c.debridApiKey,ip:req.clientIp}).getAccountTorrentStates()}catch{return new Map()}
 }
-router.get(['/catalog/movie/torrent-keyword-search.json','/catalog/movie/torrent-keyword-search/:extra.json'],safe(async(req,res)=>{
-  const c=cfg(req),extra=new URLSearchParams(req.params.extra||'');
-  const {query,filter}=parseSearchFilters(extra.get('search'),extra.get('genre'),c);
-  const skip=searchOffset(extra.get('skip'));
-  // Start account lookup concurrently; only readiness filters need it before scanning.
+async function keywordPage(req,c,query,filter,skip,group){
   const stateJob=rdStates(c,req);
   const filterStates=filter.rd?await stateJob:new Map();
-  const rows=await searchTorrentsPage(query,c,{skip,match:r=>(c.directHideBlocked===false||!isBlocked(c,r))&&filterTorrentRows([r],filterStates,filter).length>0});
+  const rows=await searchTorrentsPage(query,c,{skip,filter,match:r=>(!group||categoryGroup(r)===group)&&(c.directHideBlocked===false||!isBlocked(c,r))&&filterTorrentRows([r],filterStates,filter).length>0});
   const states=await stateJob;
-  // Rank within the current page, not across pages (avoids moving earlier results).
-  return json(res,{metas:rankAccountRows(rows,states).map(r=>{const m=torrentMeta(r,undefined,posterOrigin(req));return {...m,description:(isBlocked(c,r)?'Blocked by Real-Debrid':statusLabel(states.get(r.hash)))+' • '+m.description}})});
+  const ordered=filter.sort==='seeders'?rankAccountRows(rows,states):rows;
+  return {rows:ordered,metas:ordered.map(r=>{const m=torrentMeta(r,undefined,posterOrigin(req));return {...m,description:(isBlocked(c,r)?'Previously blocked by Real-Debrid':statusLabel(states.get(r.hash)))+' • '+m.description}})};
+}
+const sectionId=g=>'torrent-section-'+g.toLowerCase().replace(/ /g,'-');
+const catalogPaths=['torrent-keyword-search',...CATEGORY_GROUPS.map(sectionId)].flatMap(id=>['/catalog/movie/'+id+'.json','/catalog/movie/'+id+'/:extra.json']);
+router.get(catalogPaths,safe(async(req,res)=>{
+  const c=cfg(req),extra=new URLSearchParams(req.params.extra||'');
+  const group=CATEGORY_GROUPS.find(g=>req.path.startsWith('/catalog/movie/'+sectionId(g)+'.')||req.path.startsWith('/catalog/movie/'+sectionId(g)+'/'));
+  const {query,filter}=parseSearchFilters(extra.get('search'),extra.get('genre'),{...c,allowEmptyQuery:!!group});
+  const {metas}=await keywordPage(req,c,query,filter,searchOffset(extra.get('skip')),group);
+  return json(res,{metas});
 },{metas:[]}));
+router.get('/advanced-search.json',safe(async(req,res)=>{
+  const c=cfg(req);
+  const parts=['source','provider','category','tag','quality','seeds','rd','sort'].flatMap(k=>{
+    const v=typeof req.query[k]==='string'?req.query[k].replace(/["\\\r\n]/g,' ').slice(0,80).trim():'';
+    return v?[k+':"'+v+'"']:[];
+  });
+  const raw=[String(req.query.q||'').slice(0,120),...parts].join(' ');
+  const {query,filter}=parseSearchFilters(raw,null,{...c,allowEmptyQuery:true});
+  const skip=searchOffset(req.query.skip);
+  const {rows,metas}=await keywordPage(req,c,query,filter,skip);
+  return json(res,{metas,facets:facetRows(rows),nextSkip:metas.length===100?skip+100:null});
+},{metas:[],facets:{sources:[],categories:[],tags:[]},nextSkip:null}));
 router.get('/meta/movie/:id.json',safe(async(req,res,next)=>{
   if(req.params.id.startsWith(PREFIX)){const r=decodeResult(req.params.id);return json(res,{meta:resultEnabled(r,cfg(req))?torrentMeta(r,req.params.id,posterOrigin(req)):{}})}
 
