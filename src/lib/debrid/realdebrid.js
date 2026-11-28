@@ -198,19 +198,22 @@ export default class RealDebrid {
       data = res.status >= 400 ? {error_code: -2, error: `Empty response ${res.status}`} : {};
     }
 
-    if(data.error_code){
-      switch(data.error_code){
+    if(!res.ok || data?.error_code){
+      const code=Number(data?.error_code)||0;
+      const reason={8:'expired_api_key',9:'access_denied',10:'two_factor_auth',11:'two_factor_auth',20:'not_premium',34:'rate_limit'}[code]||(res.status===429?'rate_limit':res.status===401?'expired_api_key':'rd_api_error');
+      const fail=message=>Object.assign(new Error(message),{rdReason:reason,httpStatus:res.status,rdCode:code});
+      switch(code){
         case 8:
-          throw new Error(ERROR.EXPIRED_API_KEY);
+          throw fail(ERROR.EXPIRED_API_KEY);
         case 9:
-          throw new Error(ERROR.ACCESS_DENIED);
+          throw fail(ERROR.ACCESS_DENIED);
         case 10:
         case 11:
-          throw new Error(ERROR.TWO_FACTOR_AUTH);
+          throw fail(ERROR.TWO_FACTOR_AUTH);
         case 20:
-          throw new Error(ERROR.NOT_PREMIUM);
+          throw fail(ERROR.NOT_PREMIUM);
         default:
-          throw new Error(`Invalid RD api result: ${JSON.stringify(data)}`);
+          throw fail('Real-Debrid API request failed');
       }
     }
 

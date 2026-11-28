@@ -4,6 +4,8 @@ import parseTorrent from 'parse-torrent';
 import RealDebrid from './debrid/realdebrid.js';
 import {ERROR} from './debrid/const.js';
 import {statusLabel,rankAccountRows} from './debrid/rdPlayback.js';
+import {playbackFailure} from './debrid/rdDiagnostics.js';
+import {GENRES,parseSearchFilters,filterTorrentRows} from './torrentFilters.js';
 import {PREFIX,enabledProviders,searchTorrentsByText,decodeResult,resultEnabled,torrentMeta} from './keywordTorrents.js';
 
 const router=express.Router({mergeParams:true});
@@ -76,22 +78,23 @@ export function addDirectCatalogs(manifest,c){
   manifest.resources=[...new Set([...manifest.resources,'catalog','meta'])];
   manifest.idPrefixes=[...new Set([...manifest.idPrefixes,ARCHIVE,COMMONS,PREFIX])];
   if(archiveEnabled(c)||commonsEnabled(c))manifest.catalogs.push({type:'movie',id:'direct-search',name:'Direct Video Search',extra:[{name:'search',isRequired:true}],extraSupported:['search'],extraRequired:['search']});
-  if(enabledProviders(c).length)manifest.catalogs.push({type:'movie',id:'torrent-keyword-search',name:'Torrent Keyword Search',extra:[{name:'search',isRequired:true}],extraSupported:['search'],extraRequired:['search']});
+  if(enabledProviders(c).length)manifest.catalogs.push({type:'movie',id:'torrent-keyword-search',name:'Jackettio Torrent Search',extra:[{name:'search',isRequired:false},{name:'genre',isRequired:false,options:GENRES}],extraSupported:['search','genre'],extraRequired:[],genres:GENRES});
   if(archiveEnabled(c))manifest.catalogs.push({type:'movie',id:'direct-demo',name:'Open Video Demo'});
   return manifest;
 }
 router.get('/catalog/movie/direct-demo.json',(req,res)=>json(res,{metas:archiveEnabled(cfg(req))?[demo]:[]}));
 router.get('/catalog/movie/direct-search.json',(req,res)=>json(res,{metas:[]}));
 router.get('/catalog/movie/direct-search/:extra.json',safe(async(req,res)=>json(res,{metas:(await searchDirect(new URLSearchParams(req.params.extra).get('search'),cfg(req))).map(m=>withPoster(req,m))}),{metas:[]}));
-router.get('/catalog/movie/torrent-keyword-search.json',(req,res)=>json(res,{metas:[]}));
 async function rdStates(c,req){
   if(!rdAvailable(c))return new Map();
   try{return await new RealDebrid({debridApiKey:c.debridApiKey,ip:req.clientIp}).getAccountTorrentStates()}catch{return new Map()}
 }
-router.get('/catalog/movie/torrent-keyword-search/:extra.json',safe(async(req,res)=>{
-  const c=cfg(req);
-  const [rows,states]=await Promise.all([searchTorrentsByText(new URLSearchParams(req.params.extra).get('search'),c),rdStates(c,req)]);
-  return json(res,{metas:rankAccountRows(rows,states).map(r=>{const m=torrentMeta(r,undefined,posterOrigin(req));return {...m,description:statusLabel(states.get(r.hash))+' • '+m.description}})});
+router.get(['/catalog/movie/torrent-keyword-search.json','/catalog/movie/torrent-keyword-search/:extra.json'],safe(async(req,res)=>{
+  const c=cfg(req),extra=new URLSearchParams(req.params.extra||'');
+  const {query,filter}=parseSearchFilters(extra.get('search'),extra.get('genre'),c);
+  const [rows,states]=await Promise.all([searchTorrentsByText(query,c),rdStates(c,req)]);
+  const filtered=filterTorrentRows(rows,states,filter);
+  return json(res,{metas:rankAccountRows(filtered,states).map(r=>{const m=torrentMeta(r,undefined,posterOrigin(req));return {...m,description:statusLabel(states.get(r.hash))+' • '+m.description}})});
 },{metas:[]}));
 router.get('/meta/movie/:id.json',safe(async(req,res,next)=>{
   if(req.params.id.startsWith(PREFIX)){const r=decodeResult(req.params.id);return json(res,{meta:resultEnabled(r,cfg(req))?torrentMeta(r,req.params.id,posterOrigin(req)):{}})}
@@ -128,7 +131,7 @@ router.get('/keyword-play/:id',async(req,res)=>{
     const rd=new RealDebrid({debridApiKey:c.debridApiKey,ip:req.clientIp});
     const url=await rd.resolveVideo({hash:r.hash,budgetMs:7000});if(!/^https:\/\//i.test(url))return res.status(502).end();
     return res.redirect(302,url);
-  }catch(e){return res.redirect(302,e.message===ERROR.NOT_READY?'/videos/not_ready.mp4':e.message===ERROR.EXPIRED_API_KEY?'/videos/expired_api_key.mp4':'/videos/error.mp4')}
+  }catch(e){return playbackFailure(res,e,'keyword-play')}
 });
 router.get('/direct-play/:id',async(req,res)=>{
   res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
@@ -146,6 +149,6 @@ router.get('/direct-play/:id',async(req,res)=>{
     if(!f)return res.redirect(302,'/videos/not_ready.mp4');
     const url=await rd.getDownload(f);if(!/^https:\/\//i.test(url))return res.status(502).end();
     return res.redirect(302,url);
-  }catch(e){return res.redirect(302,e.message===ERROR.NOT_READY?'/videos/not_ready.mp4':e.message===ERROR.EXPIRED_API_KEY?'/videos/expired_api_key.mp4':'/videos/error.mp4')}
+  }catch(e){return playbackFailure(res,e,'direct-play')}
 });
 export default router;

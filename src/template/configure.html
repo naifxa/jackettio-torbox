@@ -60,6 +60,9 @@
           <label class="d-block"><input class="form-check-input me-1" type="checkbox" v-model="form.directCommons"> Wikimedia Commons (open-license direct video)</label>
           <label class="d-block"><input class="form-check-input me-1" type="checkbox" v-model="form.directKnaben"> Knaben (torrent meta-indexer)</label>
           <label class="d-block"><input class="form-check-input me-1" type="checkbox" v-model="form.directNyaa"> Nyaa (anime RSS)</label>
+          <label for="direct-browse-query" class="form-label mt-3">Discover default search</label>
+          <input id="direct-browse-query" v-model="form.directBrowseQuery" maxlength="120" class="form-control" placeholder="Big Buck Bunny">
+          <small class="text-muted d-block mb-2">Used in Discover when the client does not send a search query. Search also accepts source:&quot;Example Index&quot; quality:1080p seeds:10 rd:ready.</small>
           <small class="text-muted">Search by keywords in Stremio without IMDb. Torrent Keyword Search uses selected indexers. Real-Debrid resolves torrents only on playback; uncached torrents may require retry. Use only content you have permission to access.</small>
         </div>
         <h5 class="mt-4">Filters & Sorts</h5>
@@ -255,6 +258,7 @@
           }
 
           const form = ref({
+            directBrowseQuery: defaultUserConfig.directBrowseQuery || 'Big Buck Bunny',
             directKnaben: defaultUserConfig.directKnaben !== false,
             directNyaa: defaultUserConfig.directNyaa === true,
             directArchive: defaultUserConfig.directArchive !== false,

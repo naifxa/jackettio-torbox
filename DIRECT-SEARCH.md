@@ -7,3 +7,8 @@ Knaben (default on) searches its public JSON API; Nyaa (opt-in) uses RSS. Query 
 
 ## v1.7.40 — Real-Debrid playback readiness
 Keyword searches and stream listings check up to 100 current account torrents read-only, with a 2.5s timeout. Ready account results sort first; other results remain unknown (not a global cache check). Only clicking playback adds a magnet. The selected torrent is polled for up to 7 seconds and 7 status checks, and only the largest video is selected for a new/unselected transfer. Previously completed account transfers keep their selections. Slow/uncached transfers still need a later retry. No extra service. Tests: `node --test tests/rd-playback.test.js`.
+
+## v1.7.43 — Discover and filters
+Jackettio Torrent Search uses optional search and genre extras to appear in Discover/Board under Movie. Without a query, the configured Discover default keyword is used (Big Buck Bunny by default). The genre dropdown is a single filter. Global search supports combined filters: `Big Buck Bunny source:"Example Index" quality:1080p seeds:10 rd:ready`. Filtering applies locally to up to 60 returned provider results. Client UI may not expose search inside Discover.
+
+Playback errors now report safe reason/stage/HTTP/API code/torrent status in Vercel logs under `rd_playback_failure`, and use existing distinct videos for pending/auth/premium/access/2FA; other failures retain the generic clip and expose a reason in `X-Jackettio-Error`. Failed account transfers are not automatically re-added. No raw upstream body, token, or download link is logged by the new diagnostic handler.
