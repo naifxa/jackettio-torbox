@@ -2,6 +2,7 @@
 // scraper provider architecture. Independently implemented for Jackettio.
 import {parseStringPromise} from 'xml2js';
 import {hitSource,sourceName} from './sourceReport.js';
+import {knabenVideo,knabenCategories,nyaaCategories,validNyaaCategory} from './categoryDirectory.js';
 import {normalizeMetadata,videoCategoryId,sortSpec,compareRows} from './torrentMetadata.js';
 import {RAW_PAGE_SIZE,collectSearchPage,maxSearchResults} from './searchPagination.js';
 
@@ -32,7 +33,7 @@ export function parseKnaben(data){
   return (Array.isArray(data?.hits)?data.hits:[]).flatMap(h=>{
     // Require an explicit video category when supplied; no adult or software categories.
     const cats=[].concat(h.categoryId||[]).map(Number).filter(Number.isFinite);
-    if(!cats.length||!cats.some(n=>Math.floor(n/1000000)===2||Math.floor(n/1000000)===5||(n>=100000&&n<200000)))return [];
+    if(!cats.length||!knabenVideo(cats,h.category))return [];
     if(h.unsafe===true||h.xxx===true)return [];
     const row=record(magnetHash(h.magnetUrl)||h.hash,h.title,'Knaben',h.bytes,h.liveSeeders||h.seeders,[hitSource(h)],{category:h.category,categoryIds:cats,description:h.description,tags:h.tags,date:h.date,peers:h.peers});
     return row?[row]:[];
@@ -41,6 +42,7 @@ export function parseKnaben(data){
 export function parseNyaa(data){
   return (data?.rss?.channel?.[0]?.item||[]).flatMap(h=>{
     const value=k=>h[k]?.[0];
+    if(value('nyaa:categoryId')&&!validNyaaCategory(value('nyaa:categoryId')))return [];
     const row=record(value('nyaa:infoHash'),value('title'),'Nyaa',bytesFrom(value('nyaa:size')),value('nyaa:seeders'),['Nyaa'],{category:value('nyaa:category'),nyaaCategory:value('nyaa:categoryId'),date:value('pubDate'),description:value('description'),tags:h['nyaa:tag']});
     return row?[row]:[];
   });
@@ -51,8 +53,7 @@ async function request(url,options={}){
   return r;
 }
 async function knabenBatch(q,from=0,size=RAW_PAGE_SIZE,timeoutMs=6500,filter={}){
-  const cat=Number(String(filter.category||'').replace(/^knaben:/,''));
-  const categories=String(filter.category||'').startsWith('knaben:')&&videoCategoryId(cat)?[cat]:undefined;
+  const categories=knabenCategories(filter.category);
   const r=await request('https://api.knaben.org/v1',{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(Math.max(1,Math.min(6500,Math.floor(timeoutMs)))),body:JSON.stringify({...(q?{query:q}:{}),search_type:'100%',from,size,...sortSpec(filter.sort),...(categories?{categories}:{}),hide_unsafe:true,hide_xxx:true})});
   const data=await r.json();
   if(!Array.isArray(data?.hits))throw Error('Invalid provider response');
@@ -72,11 +73,14 @@ async function knabenBatch(q,from=0,size=RAW_PAGE_SIZE,timeoutMs=6500,filter={})
 }
 async function knaben(q){return (await knabenBatch(q,0,50)).rows}
 async function nyaa(q,timeoutMs=6500,filter={}){
-  const cat=/^nyaa:1_[0-4]$/.test(filter.category||'')?filter.category.slice(5):'1_0';
-  const url=new URL('https://nyaa.si/');
-  for(const [k,v] of Object.entries({page:'rss',q,c:cat,f:'0',s:filter.sort==='newest'?'id':['largest','smallest'].includes(filter.sort)?'size':'seeders',o:filter.sort==='smallest'?'asc':'desc'}))url.searchParams.set(k,v);
-  const r=await request(url,{signal:AbortSignal.timeout(Math.max(1,Math.min(6500,Math.floor(timeoutMs))))});
-  return parseNyaa(await parseStringPromise(await r.text(),{explicitArray:true}));
+  const results=await Promise.allSettled(nyaaCategories(filter.category).map(async cat=>{
+    const url=new URL('https://nyaa.si/');
+    for(const [k,v] of Object.entries({page:'rss',q,c:cat,f:'0',s:filter.sort==='newest'?'id':['largest','smallest'].includes(filter.sort)?'size':'seeders',o:filter.sort==='smallest'?'asc':'desc'}))url.searchParams.set(k,v);
+    const r=await request(url,{signal:AbortSignal.timeout(Math.max(1,Math.min(6500,Math.floor(timeoutMs))))});
+    return parseNyaa(await parseStringPromise(await r.text(),{explicitArray:true}));
+  }));
+  if(results.length&&results.every(r=>r.status==='rejected'))throw Error('Nyaa unavailable');
+  return results.filter(r=>r.status==='fulfilled').flatMap(r=>r.value);
 }
 export function enabledProviders(c){return [c.directKnaben!==false?'knaben':null,c.directNyaa===true?'nyaa':null].filter(Boolean)}
 export function mergeRows(rows,max=MAX_RESULTS,sort='seeders'){
@@ -122,7 +126,7 @@ async function cachedBatch(key,loader){
   try{return await job}finally{if(batchInflight.get(key)===job)batchInflight.delete(key)}
 }
 export async function searchTorrentsPage(q,c,{skip=0,match=()=>true,filter={},providers={knaben:knabenBatch,nyaa},budgetMs=7200,report}={}){
-  q=queryText(q);const ids=enabledProviders(c).filter(id=>(!String(filter.category||'').startsWith('knaben:')||id==='knaben')&&(!String(filter.category||'').startsWith('nyaa:')||id==='nyaa')&&(!filter.provider||filter.provider.toLowerCase()===id));if(!ids.length)return [];
+  q=queryText(q);const ids=enabledProviders(c).filter(id=>(!/^knaben(?:label)?:/.test(filter.category||'')||id==='knaben')&&(!String(filter.category||'').startsWith('nyaa:')||id==='nyaa')&&(!filter.provider||filter.provider.toLowerCase()===id));if(!ids.length)return [];
   const useCache=providers.knaben===knabenBatch&&providers.nyaa===nyaa;
   const load=(id,offset,fn)=>useCache?cachedBatch(JSON.stringify([id,q,offset,filter.category||'',filter.sort||'seeders']),fn):fn();
   return collectSearchPage({skip,limit:maxSearchResults(c),match,budgetMs,mergeBatch:rows=>mergeRows(rows,RAW_PAGE_SIZE+500,filter.sort),loadBatch:async(offset,left)=>{

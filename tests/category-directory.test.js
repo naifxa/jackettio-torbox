@@ -1,0 +1,6 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {categoryDirectory,categoryMatches,knabenCategories,knabenVideo,nyaaCategories} from '../src/lib/categoryDirectory.js';
+import {parseKnaben} from '../src/lib/keywordTorrents.js';
+test('category directory and parent mapping',()=>{assert.ok(categoryDirectory({directNyaa:true}).some(c=>c.value==='nyaa:4_4'));assert.ok(categoryDirectory().some(c=>c.value==='knabenlabel:Movies / UHD'));assert.deepEqual(knabenCategories('Movies'),[3000000]);assert.deepEqual(knabenCategories('Anime'),[6000000]);assert.deepEqual(knabenCategories('knabenlabel:TV / Sport'),[2000000]);assert.deepEqual(nyaaCategories(''),['1_0','4_0'])});
+test('video categories accepted and non-video excluded',()=>{assert.equal(knabenVideo([5000000],'XXX'),false);assert.equal(knabenVideo([4000000],'PC'),false);assert.equal(knabenVideo([6000000],'Anime / Literature'),false);const r=parseKnaben({hits:[{hash:'a'.repeat(40),title:'Open nature film',categoryId:[3000000],category:'Movies / UHD'},{hash:'b'.repeat(40),title:'Open animation',categoryId:[6000000],category:'Anime / Raw'}]});assert.equal(r.length,2);assert.equal(categoryMatches(r[0],'knabenlabel:Movies / UHD'),true);assert.equal(categoryMatches(r[1],'Movies'),false);assert.equal(categoryMatches(r[1],'Anime'),true)});

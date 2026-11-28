@@ -9,6 +9,7 @@ import {createPlaybackTrace} from './debrid/rdTrace.js';
 import {blockedTorrents} from './debrid/rdBlocked.js';
 import {GENRES,CATEGORY_GROUPS,parseSearchFilters,filterTorrentRows} from './torrentFilters.js';
 import {facetRows,categoryGroup} from './torrentMetadata.js';
+import {categoryDirectory,categoryMatches} from './categoryDirectory.js';
 import {createSourceReport} from './sourceReport.js';
 import {searchOffset} from './searchPagination.js';
 import {PREFIX,enabledProviders,searchTorrentsPage,decodeResult,resultEnabled,torrentMeta} from './keywordTorrents.js';
@@ -85,6 +86,7 @@ export function addDirectCatalogs(manifest,c){
   if(archiveEnabled(c)||commonsEnabled(c))manifest.catalogs.push({type:'movie',id:'direct-search',name:'Direct Video Search',extra:[{name:'search',isRequired:true}],extraSupported:['search'],extraRequired:['search']});
   if(enabledProviders(c).length){
     const catalog=(id,name,genres)=>({type:'movie',id,name,extra:[{name:'search',isRequired:false},{name:'genre',isRequired:false,options:genres},{name:'skip',isRequired:false}],extraSupported:['search','genre','skip'],extraRequired:[],genres});
+    manifest.catalogs.push(catalog('torrent-all-videos','Jackettio • All Videos',GENRES));
     manifest.catalogs.push(catalog('torrent-keyword-search','Jackettio Torrent Search',GENRES));
     for(const group of CATEGORY_GROUPS)manifest.catalogs.push(catalog('torrent-section-'+group.toLowerCase().replace(/ /g,'-'),'Jackettio • '+group,GENRES.filter(g=>g==='All'||g.startsWith('Source:'))));
   }
@@ -101,21 +103,24 @@ async function rdStates(c,req){
 async function keywordPage(req,c,query,filter,skip,group,report){
   const stateJob=rdStates(c,req);
   const filterStates=filter.rd?await stateJob:new Map();
-  const rows=await searchTorrentsPage(query,c,{skip,filter,report,match:r=>(!group||categoryGroup(r)===group)&&(c.directHideBlocked===false||!isBlocked(c,r))&&filterTorrentRows([r],filterStates,filter).length>0});
+  const providerFilter=group&&!filter.category?{...filter,category:group}:filter;
+  const rows=await searchTorrentsPage(query,c,{skip,filter:providerFilter,report,match:r=>(!group||categoryMatches(r,group))&&(c.directHideBlocked===false||!isBlocked(c,r))&&filterTorrentRows([r],filterStates,filter).length>0});
   const states=await stateJob;
   const ordered=filter.sort==='seeders'?rankAccountRows(rows,states):rows;
   return {rows:ordered,metas:ordered.map(r=>{const m=torrentMeta(r,undefined,posterOrigin(req));return {...m,description:(isBlocked(c,r)?'Previously blocked by Real-Debrid':statusLabel(states.get(r.hash)))+' • '+m.description}})};
 }
 const sectionId=g=>'torrent-section-'+g.toLowerCase().replace(/ /g,'-');
-const catalogPaths=['torrent-keyword-search',...CATEGORY_GROUPS.map(sectionId)].flatMap(id=>['/catalog/movie/'+id+'.json','/catalog/movie/'+id+'/:extra.json']);
+const catalogPaths=['torrent-all-videos','torrent-keyword-search',...CATEGORY_GROUPS.map(sectionId)].flatMap(id=>['/catalog/movie/'+id+'.json','/catalog/movie/'+id+'/:extra.json']);
 router.get(catalogPaths,safe(async(req,res)=>{
   const c=cfg(req),extra=new URLSearchParams(req.params.extra||'');
   const group=CATEGORY_GROUPS.find(g=>req.path.startsWith('/catalog/movie/'+sectionId(g)+'.')||req.path.startsWith('/catalog/movie/'+sectionId(g)+'/'));
-  const {query,filter}=parseSearchFilters(extra.get('search'),extra.get('genre'),{...c,allowEmptyQuery:!!group});
+  const isAll=req.path.startsWith('/catalog/movie/torrent-all-videos.')||req.path.startsWith('/catalog/movie/torrent-all-videos/');
+  const {query,filter}=parseSearchFilters(extra.get('search'),extra.get('genre'),{...c,allowEmptyQuery:!!group||isAll});
+  if(isAll&&!query&&!extra.get('search'))filter.sort='newest';
   const {metas}=await keywordPage(req,c,query,filter,searchOffset(extra.get('skip')),group);
   return json(res,{metas});
 },{metas:[]}));
-router.get('/advanced-sources.json',(req,res)=>json(res,createSourceReport(cfg(req)).result()));
+router.get('/advanced-sources.json',(req,res)=>{const c=cfg(req);return json(res,{...createSourceReport(c).result(),categories:categoryDirectory(c)})});
 router.get('/advanced-search.json',safe(async(req,res)=>{
   const c=cfg(req);
   const parts=['source','provider','category','tag','quality','seeds','rd','sort'].flatMap(k=>{
@@ -128,7 +133,7 @@ router.get('/advanced-search.json',safe(async(req,res)=>{
   const report=createSourceReport(c);
   const {rows,metas}=await keywordPage(req,c,query,filter,skip,undefined,report);
   const sourceReport=report.result(),facets=facetRows(rows);
-  return json(res,{metas,facets:{...facets,sources:[...new Set([...sourceReport.sources,...facets.sources])]},sourceReport,nextSkip:metas.length===100?skip+100:null});
+  return json(res,{metas,facets:{...facets,categories:[...new Map([...categoryDirectory(c),...facets.categories].map(v=>[v.value,v])).values()],sources:[...new Set([...sourceReport.sources,...facets.sources])]},sourceReport,nextSkip:metas.length===100?skip+100:null});
 },{metas:[],facets:{sources:[],categories:[],tags:[]},nextSkip:null}));
 router.get('/meta/movie/:id.json',safe(async(req,res,next)=>{
   if(req.params.id.startsWith(PREFIX)){const r=decodeResult(req.params.id);return json(res,{meta:resultEnabled(r,cfg(req))?torrentMeta(r,req.params.id,posterOrigin(req)):{}})}
