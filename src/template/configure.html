@@ -192,11 +192,20 @@
         </div>
 
         <div class="my-3 d-flex align-items-center">
-          <button @click="configure" type="button" class="btn btn-primary" :disabled="!debrid.id">{{isUpdate ? 'Update' : 'Install'}}</button>
+          <button @click="configure" type="button" class="btn btn-primary" :disabled="!debrid.id">Generate Install Link</button>
           <div v-if="error" class="text-danger ms-2">{{error}}</div>
           <div class="ms-auto">
-            <a v-if="manifestUrl" :href="manifestUrl">Stremio Link</a>
+            <a v-if="manifestUrl" :href="manifestUrl" class="btn btn-outline-primary">Install in Stremio</a>
           </div>
+        </div>
+        <div v-if="manifestUrl" class="mb-3">
+          <label for="install-manifest-url" class="form-label">Stremio Install URL (HTTPS)</label>
+          <div class="input-group">
+            <input id="install-manifest-url" class="form-control" type="text" :value="httpsManifestUrl" readonly autocomplete="off" autocapitalize="off" spellcheck="false" @focus="$event.target.select()">
+            <button type="button" class="btn btn-outline-primary" @click="copyInstallLink">Copy Link</button>
+          </div>
+          <small v-if="copyStatus" class="d-block mt-1" role="status">{{copyStatus}}</small>
+          <small class="text-muted d-block mt-1">Paste the HTTPS link in Stremio Addons. This URL contains your private configuration; do not share it.</small>
         </div>
 
       </form>
@@ -214,6 +223,20 @@
           const debrid = ref({});
           const error = ref('');
           const manifestUrl = ref('');
+          const httpsManifestUrl = ref('');
+          const copyStatus = ref('');
+
+          async function copyInstallLink() {
+            copyStatus.value = '';
+            try {
+              await navigator.clipboard.writeText(httpsManifestUrl.value);
+              copyStatus.value = 'Copied!';
+            } catch (err) {
+              const input = document.getElementById('install-manifest-url');
+              if(input){ input.focus(); input.select(); input.setSelectionRange(0, input.value.length); }
+              copyStatus.value = 'Link selected. Copy it manually.';
+            }
+          }
           let isUpdate = false;
           const showMediaFlowPassword = ref(false);
 
@@ -259,6 +282,9 @@
           async function configure(){
             try {
               error.value = '';
+              manifestUrl.value = '';
+              httpsManifestUrl.value = '';
+              copyStatus.value = '';
               const userConfig = Object.assign({}, form.value);
               userConfig.qualities = qualities.filter(quality => quality.checked).map(quality => quality.value);
               userConfig.indexers = indexers.filter(indexer => indexer.checked).map(indexer => indexer.value);
@@ -297,7 +323,7 @@
               }
 
               manifestUrl.value = `stremio://${document.location.host}/${btoa(JSON.stringify(userConfig))}/manifest.json`;
-              document.location.href = manifestUrl.value;
+              httpsManifestUrl.value = manifestUrl.value.replace(/^stremio:\/\//, `${document.location.protocol}//`);
             }catch(err){
               error.value = err.message || err;
             }
@@ -313,6 +339,9 @@
             configure,
             error,
             manifestUrl,
+            httpsManifestUrl,
+            copyInstallLink,
+            copyStatus,
             indexers,
             passkey,
             immulatableUserConfigKeys,
