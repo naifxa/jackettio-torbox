@@ -1,4 +1,5 @@
 import {ERROR} from './const.js';
+import {videoExtension} from './rdTrace.js';
 
 const pending=new Set(['magnet_conversion','waiting_files_selection','queued','downloading','compressing','uploading']);
 const failed=new Set(['magnet_error','error','virus','dead']);
@@ -29,18 +30,21 @@ export function rankAccountRows(rows,states){
 }
 // Request receives method/path/form-fields and the remaining time budget.
 // Only the explicitly chosen torrent is added; search never adds or deletes transfers.
-export async function resolveSelectedVideo({request,hash,buffer,clock=Date.now,sleep=ms=>new Promise(r=>setTimeout(r,ms)),budgetMs=7000,maxChecks=7}){
+export async function resolveSelectedVideo({request,hash,buffer,clock=Date.now,sleep=ms=>new Promise(r=>setTimeout(r,ms)),budgetMs=7000,maxChecks=7,trace=()=>{}}){
   if(!/^[a-f0-9]{40}$/i.test(hash||''))throw Error('Invalid torrent hash');
   const deadline=clock()+budgetMs;
   const call=async(method,path,fields,extra={})=>{
     const stage=path==='/torrents'?'list':path.includes('/addMagnet')||path.includes('/addTorrent')?'add':path.includes('/selectFiles/')?'select':path.includes('/info/')?'info':'unrestrict';
     const left=deadline-clock();
     if(left<=0)throw fault('timeout',stage);
-    try{return await request(method,path,fields,{...extra,timeoutMs:left})}
-    catch(e){e.rdStage=stage;throw e}
+    const started=clock();
+    trace('api_start',{stage,method});
+    try{return await request(method,path,fields,{...extra,timeoutMs:left,onResponse:({httpStatus,rdCode})=>trace('api_response',{stage,method,httpStatus,rdCode,durationMs:clock()-started})})}
+    catch(e){e.rdStage=stage;trace('api_failure',{stage,method,durationMs:clock()-started,error:e});throw e}
   };
   const list=await call('GET','/torrents',null,{query:{limit:100}});
   const existing=accountStates(list).get(hash.toLowerCase());
+  trace('account_lookup',{existing:!!existing,status:existing?.status||'unknown',progress:existing?.progress});
   if(existing?.status==='failed')throw fault('torrent_unavailable','list',existing.torrentStatus);
   let id=existing?.id;
   if(!id){
@@ -53,19 +57,23 @@ export async function resolveSelectedVideo({request,hash,buffer,clock=Date.now,s
   for(let attempt=0;attempt<maxChecks;attempt++){
     const t=await call('GET',path);
     const files=Array.isArray(t.files)?t.files:[];
+    trace('torrent_status',{stage:'info',attempt:attempt+1,status:t.status,progress:Math.max(0,Math.min(100,Math.floor(Number(t.progress)||0))),fileCount:files.length,videoCount:files.filter(video).length});
     if(t.status==='downloaded'){
       const available=files.filter(selected),file=largest(available);
       if(!file)throw fault('no_selected_video','info',t.status);
+      trace('file_selected',{stage:'info',extension:videoExtension(file.path),fileBytes:Number(file.bytes),existing:true});
       const link=t.links?.[available.findIndex(f=>String(f.id)===String(file.id))];
       if(!link)throw fault('missing_download_link','info',t.status);
       const r=await call('POST','/unrestrict/link',{link});
       if(typeof r.download!=='string'||!/^https:\/\//i.test(r.download))throw fault('invalid_download_url','unrestrict',t.status);
+      trace('link_ready',{stage:'unrestrict',extension:videoExtension(file.path)});
       return r.download;
     }
     if(t.status==='waiting_files_selection'&&!selectionSent&&files.length){
       const file=largest(files);
       if(!file)throw fault('no_video_file','select',t.status);
       // Do not select all episodes or extras for a single keyword result.
+      trace('file_selected',{stage:'select',extension:videoExtension(file.path),fileBytes:Number(file.bytes),existing:false});
       await call('POST','/torrents/selectFiles/'+encodeURIComponent(id),{files:String(file.id)});
       selectionSent=true;
       continue;

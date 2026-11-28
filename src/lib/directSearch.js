@@ -5,6 +5,7 @@ import RealDebrid from './debrid/realdebrid.js';
 import {ERROR} from './debrid/const.js';
 import {statusLabel,rankAccountRows} from './debrid/rdPlayback.js';
 import {playbackFailure} from './debrid/rdDiagnostics.js';
+import {createPlaybackTrace} from './debrid/rdTrace.js';
 import {blockedTorrents} from './debrid/rdBlocked.js';
 import {GENRES,parseSearchFilters,filterTorrentRows} from './torrentFilters.js';
 import {searchOffset} from './searchPagination.js';
@@ -136,13 +137,17 @@ router.get('/keyword-play/:id',async(req,res)=>{
   res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
   if(req.method!=='GET')return res.status(405).end();
   const c=cfg(req),r=decodeResult(req.params.id);
+  const trace=createPlaybackTrace({token:c.debridApiKey,hash:r?.hash});
+  res.set('X-Jackettio-Trace',trace.traceId);
+  trace.log('start');
   try{
-    if(!rdAvailable(c)||!resultEnabled(r,c))return res.status(403).end();
-    if(isBlocked(c,r))return playbackFailure(res,{rdReason:'rd_blocked',rdStage:'cached_block'},'keyword-play');
+    if(!rdAvailable(c)||!resultEnabled(r,c)){trace.log('invalid_config');return res.status(403).end()}
+    if(isBlocked(c,r)){trace.log('cached_block',{stage:'cached_block'});return playbackFailure(res,{rdReason:'rd_blocked',rdStage:'cached_block'},'keyword-play',trace.traceId)}
     const rd=new RealDebrid({debridApiKey:c.debridApiKey,ip:req.clientIp});
-    const url=await rd.resolveVideo({hash:r.hash,budgetMs:7000});if(!/^https:\/\//i.test(url))return res.status(502).end();
+    const url=await rd.resolveVideo({hash:r.hash,budgetMs:7000,trace:trace.log});if(!/^https:\/\//i.test(url))throw Object.assign(new Error('Invalid download URL'),{rdReason:'invalid_download_url',rdStage:'unrestrict'});
+    trace.log('redirect',{target:'video',httpStatus:302});
     return res.redirect(302,url);
-  }catch(e){if(rdAvailable(c)&&r)blockedTorrents.remember(c.debridApiKey,r.hash,e);return playbackFailure(res,e,'keyword-play')}
+  }catch(e){trace.log('failure',{error:e,target:'error_clip'});if(rdAvailable(c)&&r)blockedTorrents.remember(c.debridApiKey,r.hash,e);return playbackFailure(res,e,'keyword-play',trace.traceId)}
 });
 router.get('/direct-play/:id',async(req,res)=>{
   res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});

@@ -33,9 +33,9 @@ export default class RealDebrid {
     return accountStates(rows);
   }
 
-  async resolveVideo({hash,buffer,budgetMs=7000}){
-    return resolveSelectedVideo({hash,buffer,budgetMs,request:(method,path,fields,opts)=>{
-      const options={query:opts.query||{},signal:AbortSignal.timeout(Math.max(1,Math.floor(opts.timeoutMs)))};
+  async resolveVideo({hash,buffer,budgetMs=7000,trace}){
+    return resolveSelectedVideo({hash,buffer,budgetMs,trace,request:(method,path,fields,opts)=>{
+      const options={query:opts.query||{},onResponse:opts.onResponse,signal:AbortSignal.timeout(Math.max(1,Math.floor(opts.timeoutMs)))};
       if(opts.raw)options.body=fields;
       else if(fields){options.body=new FormData();for(const [k,v] of Object.entries(fields))options.body.append(k,v)}
       return this.#request(method,path,options);
@@ -189,7 +189,8 @@ export default class RealDebrid {
     }
 
     const url = `https://api.real-debrid.com/rest/1.0${path}?${new URLSearchParams(opts.query).toString()}`;
-    const res = await fetch(url, opts);
+    const {onResponse,...fetchOptions}=opts;
+    const res = await fetch(url, fetchOptions);
     let data;
 
     try {
@@ -198,6 +199,7 @@ export default class RealDebrid {
       data = res.status >= 400 ? {error_code: -2, error: `Empty response ${res.status}`} : {};
     }
 
+    if(typeof onResponse==='function')onResponse({httpStatus:res.status,rdCode:Number(data?.error_code)||0});
     if(!res.ok || data?.error_code){
       const code=Number(data?.error_code)||0;
       const reason={8:'expired_api_key',9:'access_denied',10:'two_factor_auth',11:'two_factor_auth',20:'not_premium',34:'rate_limit',35:'rd_blocked'}[code]||(res.status===451?'rd_blocked':res.status===429?'rate_limit':res.status===401?'expired_api_key':'rd_api_error');

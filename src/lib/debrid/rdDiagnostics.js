@@ -17,9 +17,9 @@ export function classifyPlaybackError(err){
   const clips={rd_blocked:'rd_blocked',not_ready:'not_ready',expired_api_key:'expired_api_key',access_denied:'access_denied',not_premium:'not_premium',two_factor_auth:'two_factor_auth'};
   return {reason,stage:safeCode(err?.rdStage)||'unknown',httpStatus:num(err?.httpStatus),rdCode:num(err?.rdCode),torrentStatus:safeCode(err?.torrentStatus),clip:clips[reason]||'error'};
 }
-export function playbackFailure(res,err,route){
+export function playbackFailure(res,err,route,traceId){
   const d=classifyPlaybackError(err);
-  console.warn(JSON.stringify({event:'rd_playback_failure',route,...d}));
+  console.warn(JSON.stringify({event:'rd_playback_failure',route,traceId,...d}));
   res.set('X-Jackettio-Error',d.reason);
   return res.redirect(302,'/videos/'+d.clip+'.mp4');
 }
