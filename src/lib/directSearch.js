@@ -86,9 +86,10 @@ export function addDirectCatalogs(manifest,c){
   if(archiveEnabled(c)||commonsEnabled(c))manifest.catalogs.push({type:'movie',id:'direct-search',name:'Direct Video Search',extra:[{name:'search',isRequired:true}],extraSupported:['search'],extraRequired:['search']});
   if(enabledProviders(c).length){
     const catalog=(id,name,genres)=>({type:'movie',id,name,extra:[{name:'search',isRequired:false},{name:'genre',isRequired:false,options:genres},{name:'skip',isRequired:false}],extraSupported:['search','genre','skip'],extraRequired:[],genres});
+    manifest.catalogs.push(catalog('torrent-all-media','Jackettio • All Media',GENRES));
     manifest.catalogs.push(catalog('torrent-all-videos','Jackettio • All Videos',GENRES));
     manifest.catalogs.push(catalog('torrent-keyword-search','Jackettio Torrent Search',GENRES));
-    for(const group of CATEGORY_GROUPS)manifest.catalogs.push(catalog('torrent-section-'+group.toLowerCase().replace(/ /g,'-'),'Jackettio • '+group,GENRES.filter(g=>g==='All'||g.startsWith('Source:'))));
+    for(const group of CATEGORY_GROUPS)manifest.catalogs.push(catalog('torrent-section-'+group.toLowerCase().replace(/[^a-z0-9]+/g,'-'),'Jackettio • '+group,GENRES.filter(g=>g==='All'||g.startsWith('Source:'))));
   }
   if(archiveEnabled(c))manifest.catalogs.push({type:'movie',id:'direct-demo',name:'Open Video Demo'});
   return manifest;
@@ -109,15 +110,16 @@ async function keywordPage(req,c,query,filter,skip,group,report){
   const ordered=filter.sort==='seeders'?rankAccountRows(rows,states):rows;
   return {rows:ordered,metas:ordered.map(r=>{const m=torrentMeta(r,undefined,posterOrigin(req));return {...m,description:(isBlocked(c,r)?'Previously blocked by Real-Debrid':statusLabel(states.get(r.hash)))+' • '+m.description}})};
 }
-const sectionId=g=>'torrent-section-'+g.toLowerCase().replace(/ /g,'-');
-const catalogPaths=['torrent-all-videos','torrent-keyword-search',...CATEGORY_GROUPS.map(sectionId)].flatMap(id=>['/catalog/movie/'+id+'.json','/catalog/movie/'+id+'/:extra.json']);
+const sectionId=g=>'torrent-section-'+g.toLowerCase().replace(/[^a-z0-9]+/g,'-');
+const catalogPaths=['torrent-all-media','torrent-all-videos','torrent-keyword-search',...CATEGORY_GROUPS.map(sectionId)].flatMap(id=>['/catalog/movie/'+id+'.json','/catalog/movie/'+id+'/:extra.json']);
 router.get(catalogPaths,safe(async(req,res)=>{
   const c=cfg(req),extra=new URLSearchParams(req.params.extra||'');
   const group=CATEGORY_GROUPS.find(g=>req.path.startsWith('/catalog/movie/'+sectionId(g)+'.')||req.path.startsWith('/catalog/movie/'+sectionId(g)+'/'));
-  const isAll=req.path.startsWith('/catalog/movie/torrent-all-videos.')||req.path.startsWith('/catalog/movie/torrent-all-videos/');
+  const isVideoOnly=req.path.startsWith('/catalog/movie/torrent-all-videos.')||req.path.startsWith('/catalog/movie/torrent-all-videos/');
+  const isAll=isVideoOnly||req.path.startsWith('/catalog/movie/torrent-all-media.')||req.path.startsWith('/catalog/movie/torrent-all-media/');
   const {query,filter}=parseSearchFilters(extra.get('search'),extra.get('genre'),{...c,allowEmptyQuery:!!group||isAll});
   if(isAll&&!query&&!extra.get('search'))filter.sort='newest';
-  const {metas}=await keywordPage(req,c,query,filter,searchOffset(extra.get('skip')),group);
+  const {metas}=await keywordPage(req,c,query,filter,searchOffset(extra.get('skip')),isVideoOnly?'All Videos':group);
   return json(res,{metas});
 },{metas:[]}));
 router.get('/advanced-sources.json',(req,res)=>{const c=cfg(req);return json(res,{...createSourceReport(c).result(),categories:categoryDirectory(c)})});
@@ -149,7 +151,7 @@ const torrentFile=x=>x?.files?.find(f=>!f.private&&/_archive\.torrent$/i.test(f.
 router.get('/stream/movie/:id.json',safe(async(req,res,next)=>{
   if(req.params.id.startsWith(PREFIX)){
     const c=cfg(req),r=decodeResult(req.params.id);
-    if(!resultEnabled(r,c)||!rdAvailable(c))return json(res,{streams:[]});
+    if(!resultEnabled(r,c)||!rdAvailable(c)||categoryGroup(r)==='Audio / Music')return json(res,{streams:[]});
     const origin=(process.env.VERCEL?'https':req.protocol)+'://'+req.get('host');
     if(isBlocked(c,r))return json(res,{streams:[{name:'Real-Debrid • Blocked',title:'Legal restriction (451 / 35)',url:origin+'/videos/rd_blocked.mp4'}]});
     const states=await rdStates(c,req);
@@ -172,7 +174,7 @@ router.get('/keyword-play/:id',async(req,res)=>{
   res.set('X-Jackettio-Trace',trace.traceId);
   trace.log('start');
   try{
-    if(!rdAvailable(c)||!resultEnabled(r,c)){trace.log('invalid_config');return res.status(403).end()}
+    if(!rdAvailable(c)||!resultEnabled(r,c)||categoryGroup(r)==='Audio / Music'){trace.log('invalid_config');return res.status(403).end()}
     if(isBlocked(c,r)){trace.log('cached_block',{stage:'cached_block'});return playbackFailure(res,{rdReason:'rd_blocked',rdStage:'cached_block'},'keyword-play',trace.traceId)}
     const rd=new RealDebrid({debridApiKey:c.debridApiKey,ip:req.clientIp});
     const url=await rd.resolveVideo({hash:r.hash,budgetMs:7000,trace:trace.log});if(!/^https:\/\//i.test(url))throw Object.assign(new Error('Invalid download URL'),{rdReason:'invalid_download_url',rdStage:'unrestrict'});

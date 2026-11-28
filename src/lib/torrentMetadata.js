@@ -4,7 +4,7 @@ export {videoCategoryId,categoryGroup};
 export function normalizeMetadata(m={}){
   if(!m||typeof m!=='object')return {};
   const category=clean(m.category,90),description=clean(m.description,250);
-  const categoryIds=[...new Set((Array.isArray(m.categoryIds)?m.categoryIds:[]).map(Number).filter(n=>videoCategoryId(n)||(String(m.category||'').toLowerCase().replace(/[^a-z0-9]/g,'')==='audiovideo'&&Math.floor(n/1000000)===1)))].slice(0,5);
+  const categoryIds=[...new Set((Array.isArray(m.categoryIds)?m.categoryIds:[]).map(Number).filter(videoCategoryId))].slice(0,5);
   const tags=[...new Set((Array.isArray(m.tags)?m.tags:[]).map(v=>clean(v,32)).filter(Boolean))].slice(0,4);
   const nyaaCategory=validNyaaCategory(m.nyaaCategory)?m.nyaaCategory:'';
   const d=typeof m.date==='string'?Date.parse(m.date):NaN;

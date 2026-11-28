@@ -2,7 +2,7 @@
 // scraper provider architecture. Independently implemented for Jackettio.
 import {parseStringPromise} from 'xml2js';
 import {hitSource,sourceName} from './sourceReport.js';
-import {knabenVideo,knabenCategories,nyaaCategories,validNyaaCategory} from './categoryDirectory.js';
+import {knabenVideo,knabenCategories,nyaaCategories,validNyaaCategory,categoryGroup} from './categoryDirectory.js';
 import {normalizeMetadata,videoCategoryId,sortSpec,compareRows} from './torrentMetadata.js';
 import {RAW_PAGE_SIZE,collectSearchPage,maxSearchResults} from './searchPagination.js';
 
@@ -31,7 +31,7 @@ function record(hash,title,source,size,seeders,origins=[],metadata={}){
 }
 export function parseKnaben(data){
   return (Array.isArray(data?.hits)?data.hits:[]).flatMap(h=>{
-    // Require an explicit video category when supplied; no adult or software categories.
+    // Require an eligible audio/video category; keep unsafe and adult filtering.
     const cats=[].concat(h.categoryId||[]).map(Number).filter(Number.isFinite);
     if(!cats.length||!knabenVideo(cats,h.category))return [];
     if(h.unsafe===true||h.xxx===true)return [];
@@ -164,5 +164,5 @@ export function torrentMeta(r,id=encodeResult(r),origin=''){
   const via='via '+r.source;
   const poster=origin?`${origin}/poster.png?${new URLSearchParams({title:r.title.replace(/[._]+/g,' ').slice(0,120),tag:[[quality||'Quality unknown',size].join(' • '),'Seeders: '+r.seeders,originLabel.slice(0,32),via].join('\n')})}`:null;
   const m=r.metadata||{};
-  return {id,type:'movie',name:r.title,posterShape:'poster',...(m.category||m.tags?.length?{genres:[m.category,...(m.tags||[])].filter(Boolean)}:{}),...(m.date?{releaseInfo:m.date.slice(0,10)}:{}),...(poster?{poster,background:poster}:{}),description:[m.description,m.category&&'Category: '+m.category,m.tags?.length&&'Tags: '+m.tags.join(', '),`Source: ${origins.length?origins.join(', '):original}`,via,quality,size,r.seeders+' seeders'].filter(Boolean).join(' • ')};
+  return {id,type:'movie',name:r.title,posterShape:'poster',...(m.category||m.tags?.length?{genres:[m.category,...(m.tags||[])].filter(Boolean)}:{}),...(m.date?{releaseInfo:m.date.slice(0,10)}:{}),...(poster?{poster,background:poster}:{}),description:[categoryGroup(r)==='Audio / Music'?'Audio metadata • playback not supported by the current video resolver':'',m.description,m.category&&'Category: '+m.category,m.tags?.length&&'Tags: '+m.tags.join(', '),`Source: ${origins.length?origins.join(', '):original}`,via,quality,size,r.seeders+' seeders'].filter(Boolean).join(' • ')};
 }
