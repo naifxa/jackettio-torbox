@@ -3,7 +3,7 @@
 const catKey=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'');
 const tree={TV:['HD','SD','UHD','Documentary','Foreign','Sport','Cartoon','Other'],Movies:['HD','SD','UHD','DVD','Foreign','Bollywood','3D','Other'],Anime:['Subbed','Dubbed','Dual audio','Raw','Music Video','non-english translated','Music'],Audio:['MP3','Lossless','Audiobook','Video','Radio','Other']};
 const nyaaTree={'1_0':'Anime','1_1':'Anime - Anime Music Video','1_2':'Anime - English-translated','1_3':'Anime - Non-English-translated','1_4':'Anime - Raw','2_0':'Audio','2_1':'Audio - Lossless','2_2':'Audio - Lossy','4_0':'Live Action','4_1':'Live Action - English-translated','4_2':'Live Action - Idol/Promotional Video','4_3':'Live Action - Non-English-translated','4_4':'Live Action - Raw'};
-export const CATEGORY_GROUPS=['Movies','TV','Anime','Documentary','Sports','Cartoons','Music Videos','Adult','Live Action','Other Videos'];
+export const CATEGORY_GROUPS=['Movies','TV','Anime','Documentary','Sports','Cartoons','Music Videos','mp3','Live Action','Other Videos'];
 const roots={TV:2000000,Movies:3000000,Anime:6000000,Audio:1000000};
 export const validNyaaCategory=v=>(/^[14]_[0-4]$/.test(v||'')||/^2_[0-2]$/.test(v||''));
 export const videoCategoryId=n=>Number.isSafeInteger(n)&&[1,2,3,6].includes(Math.floor(n/1000000));
