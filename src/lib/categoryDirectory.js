@@ -8,7 +8,7 @@ export const TEST_SECTION={name:'Test',categoryId:5000000};
 export const CATEGORY_GROUPS=['Movies','TV','Anime','Documentary','Sports','Cartoons','Music Videos','mp3','Live Action','Other Videos',TEST_SECTION.name];
 const roots={TV:2000000,Movies:3000000,Anime:6000000,Audio:1000000};
 export const validNyaaCategory=v=>(/^[14]_[0-4]$/.test(v||'')||/^2_[0-2]$/.test(v||''));
-export const videoCategoryId=n=>Number.isSafeInteger(n)&&[1,2,3,4,5,6,10].includes(Math.floor(n/1000000));
+export const videoCategoryId=n=>Number.isSafeInteger(n)&&[1,2,3,4,5,6].includes(Math.floor(n/1000000));
 export function knabenVideo(ids,label=''){
   const l=catKey(label);
   if(/^anime/.test(l)&&/literature|manga|books/.test(l))return false;
