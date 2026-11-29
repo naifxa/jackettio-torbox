@@ -89,7 +89,7 @@ export function addDirectCatalogs(manifest,c){
     manifest.catalogs.push(catalog('torrent-all-media','Jackettio • All Media',GENRES));
     manifest.catalogs.push(catalog('torrent-all-videos','Jackettio • All Videos',GENRES));
     manifest.catalogs.push(catalog('torrent-keyword-search','Jackettio Torrent Search',GENRES));
-    for(const group of CATEGORY_GROUPS)manifest.catalogs.push(catalog('torrent-section-'+group.toLowerCase().replace(/[^a-z0-9]+/g,'-'),'Jackettio • '+group,GENRES.filter(g=>g==='All'||g.startsWith('Source:'))));
+    for(const group of CATEGORY_GROUPS)manifest.catalogs.push(catalog('torrent-section-'+group.toLowerCase().replace(/[^a-z0-9]+/g,'-'),'Jackettio • '+group,GENRES.filter(g=>g==='All'||g.startsWith('Source:')||g.startsWith('Quality:')||g.startsWith('Seeders:'))));
   }
   if(archiveEnabled(c))manifest.catalogs.push({type:'movie',id:'direct-demo',name:'Open Video Demo'});
   return manifest;
