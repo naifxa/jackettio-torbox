@@ -40,6 +40,7 @@ export function categoryMatches(r,selection){
   if(s.startsWith('knabenlabel:')){const wanted=s.slice(12).split(/\s*\/\s*/).map(catKey),actual=nativeLabel(r).split(/\s*\/\s*/).map(catKey);return r.source==='Knaben'&&wanted.every((v,i)=>v===actual[i])}
   if(s.startsWith('nyaa:')){const id=s.slice(5);return r.source==='Nyaa'&&(id.endsWith('_0')?m.nyaaCategory?.startsWith(id[0]+'_'):m.nyaaCategory===id)}
   if(s.startsWith('label:'))return l===catKey(s.slice(6));
+  if(catKey(s)==='othervideos')return group==='Other Videos'||(r.source==='Knaben'&&['tvother','moviesother'].includes(l));
   if(catKey(s)==='tv')return group==='TV'||['Documentary','Sports','Cartoons'].includes(group)&&(/^tv/.test(l)||(m.categoryIds||[]).some(n=>Math.floor(n/1000000)===2));
   if(catKey(s)==='anime')return group==='Anime'||(group==='Music Videos'&&(/^anime/.test(l)||m.nyaaCategory?.startsWith('1_')));
   return catKey(group)===catKey(s)||l===catKey(s);
